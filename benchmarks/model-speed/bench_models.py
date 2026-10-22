@@ -10,6 +10,7 @@ Run from anywhere; it chdirs to engine/ (src/config.py uses relative paths).
     engine/.venv/bin/python3 benchmarks/model-speed/bench_models.py
     engine/.venv/bin/python3 benchmarks/model-speed/bench_models.py --processor CPU   # or GPU; default is both
     engine/.venv/bin/python3 benchmarks/model-speed/bench_models.py --seconds 200 --repeats 15
+    engine/.venv/bin/python3 benchmarks/model-speed/bench_models.py --models fast_v1 lightning_v1
 
 Default runs CPU and GPU, each at fp32 and (where a model has one) fp16, and prints one
 table. A GPU column is omitted if no GPU provider actually loads.
@@ -85,6 +86,10 @@ def main():
     ap.add_argument('--processor', choices=['CPU', 'GPU', 'both'], default='both')
     ap.add_argument('--models', nargs='*', help='names to run (default: all)')
     args = ap.parse_args()
+    if args.models:
+        unknown = sorted(set(args.models) - {name for name, _ in discover()})
+        if unknown:
+            ap.error(f'no such model in engine/models/: {", ".join(unknown)}')
     processors = ['CPU', 'GPU'] if args.processor == 'both' else [args.processor]
 
     rng = np.random.default_rng(0)
