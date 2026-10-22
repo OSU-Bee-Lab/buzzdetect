@@ -79,12 +79,20 @@ def bench(path, processor, fp16, samples_session, audio, repeats, warmup):
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('--seconds', type=float, default=200)
-    ap.add_argument('--repeats', type=int, default=15)
-    ap.add_argument('--warmup', type=int, default=2)
-    ap.add_argument('--processor', choices=['CPU', 'GPU', 'both'], default='both')
-    ap.add_argument('--models', nargs='*', help='names to run (default: all)')
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--seconds', type=float, default=200,
+                    help='audio per run, fed as one chunk: the session is built at this length (default: %(default)g)')
+    ap.add_argument('--repeats', type=int, default=15,
+                    help='timed runs per model and variant; the mean and its standard error come from these '
+                         '(default: %(default)d)')
+    ap.add_argument('--warmup', type=int, default=2,
+                    help='untimed runs first, so session setup and caches stay out of the numbers (default: %(default)d)')
+    ap.add_argument('--processor', choices=['CPU', 'GPU', 'both'], default='both',
+                    help='GPU is whichever provider make_session picks (CUDA, ROCm or CoreML, first available); '
+                         'its column is dropped if none loads (default: %(default)s)')
+    ap.add_argument('--models', nargs='+', metavar='NAME',
+                    help='space-separated model names to run (default: all). Available: '
+                         + ' '.join(name for name, _ in discover()))
     args = ap.parse_args()
     if args.models:
         unknown = sorted(set(args.models) - {name for name, _ in discover()})
