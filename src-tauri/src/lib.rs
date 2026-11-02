@@ -291,6 +291,10 @@ struct ModelInfo {
     /// Whether the model directory carries a model.fp16.onnx graph, so the
     /// frontend can disable the reduced-precision setting for models without one.
     has_fp16: bool,
+    /// config_model.json's `exclude_providers`: execution providers this model
+    /// can't run on (the engine skips them). The frontend disables the GPU
+    /// settings when that rules out every provider this machine has.
+    exclude_providers: Vec<String>,
     /// Hidden from the model picker by the user (see catalog::set_model_disabled).
     disabled: bool,
 }
@@ -304,6 +308,11 @@ impl ModelInfo {
             description: description_of(&config),
             has_readme: dir.join(README).is_file(),
             has_fp16: dir.join(FNAME_FP16).is_file(),
+            exclude_providers: config
+                .get("exclude_providers")
+                .and_then(|p| p.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .unwrap_or_default(),
             disabled: false,
         }
     }
@@ -1966,6 +1975,26 @@ mod tests {
         assert!(!info.has_readme);
         let details = model_details_in(&dir, "bare");
         assert!(details.readme.is_none());
+    }
+
+    #[test]
+    fn excluded_providers_are_read() {
+        let dir = std::env::temp_dir().join("buzzdetect-test-exclude-providers");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config_model.json"), good_config()).unwrap();
+        assert!(ModelInfo::read(&dir, "m", false).exclude_providers.is_empty());
+
+        let config = good_config().replacen(
+            '{',
+            r#"{"exclude_providers": ["CoreMLExecutionProvider"],"#,
+            1,
+        );
+        std::fs::write(dir.join("config_model.json"), config).unwrap();
+        assert_eq!(
+            ModelInfo::read(&dir, "m", false).exclude_providers,
+            ["CoreMLExecutionProvider"]
+        );
     }
 
     #[test]

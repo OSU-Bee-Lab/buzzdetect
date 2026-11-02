@@ -390,6 +390,16 @@
 	);
 
 	const currentModel = $derived(models.find((m) => m.name === settings.value.modelname));
+	// The model rules out every GPU provider this machine has, so a GPU worker
+	// would only fall back to the CPU. Unknown providers (an empty list) don't
+	// count as blocked. The stored GPU setting is left alone, so it comes back
+	// on switching to a model that can use it.
+	const gpuBlockedByModel = $derived(
+		!!gpu?.usable &&
+			gpu.providers.length > 0 &&
+			!!currentModel &&
+			gpu.providers.every((p) => currentModel.exclude_providers?.includes(p))
+	);
 	const currentModelDescriptionHtml = $derived(
 		currentModel?.description
 			? DOMPurify.sanitize(marked.parseInline(currentModel.description, { async: false }))
@@ -499,8 +509,11 @@
 			dir_out: s.dirOut,
 			classes_out: s.classesOut,
 			chunklength: s.chunklength,
-			analyzers_cpu: s.analyzersCpu,
-			analyzers_gpu: s.analyzersGpu,
+			// A GPU worker on a model that can't use the GPU would only run on the
+			// CPU, so ask for CPU workers instead.
+			analyzers_cpu:
+				gpuBlockedByModel && s.analyzersGpu > 0 ? Math.max(s.analyzersCpu, 1) : s.analyzersCpu,
+			analyzers_gpu: gpuBlockedByModel ? 0 : s.analyzersGpu,
 			gpu_fp16: s.gpuFp16,
 			n_streamers: s.nStreamers,
 			stream_buffer_depth: s.streamBufferDepth,
@@ -997,7 +1010,7 @@ If you're using GPU, you probably don't want any CPU analyzers."
 				<input
 					type="number"
 					min="0"
-					disabled={!gpu.usable}
+					disabled={!gpu.usable || gpuBlockedByModel}
 					bind:value={settings.value.analyzersGpu}
 					oninput={() => settings.save()}
 				/>
@@ -1005,13 +1018,15 @@ If you're using GPU, you probably don't want any CPU analyzers."
 
 			{#if !gpu.usable && gpu.detail}
 				<p class="hint warn">{gpu.detail}</p>
+			{:else if gpuBlockedByModel}
+				<p class="hint">This model can't run on this machine's GPU; it will run on the CPU.</p>
 			{/if}
 
 			<label class="checkbox-setting">
 				<input
 					type="checkbox"
-					disabled={!gpu.usable || currentModel?.has_fp16 === false}
-					checked={currentModel?.has_fp16 !== false && settings.value.gpuFp16}
+					disabled={!gpu.usable || gpuBlockedByModel || currentModel?.has_fp16 === false}
+					checked={!gpuBlockedByModel && currentModel?.has_fp16 !== false && settings.value.gpuFp16}
 					onchange={(e) => {
 						settings.value.gpuFp16 = e.currentTarget.checked;
 						settings.value.gpuFp16Touched = true;
@@ -1029,7 +1044,7 @@ Results from a reduced-precision run are not directly comparable with full-preci
 					</span>
 				</span>
 			</label>
-			{#if gpu.usable && currentModel?.has_fp16 === false}
+			{#if gpu.usable && !gpuBlockedByModel && currentModel?.has_fp16 === false}
 				<p class="hint">This model has no reduced-precision graph; it will run at full precision.</p>
 			{/if}
 			{/if}

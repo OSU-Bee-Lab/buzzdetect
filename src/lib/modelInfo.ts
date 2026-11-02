@@ -7,6 +7,8 @@ export interface ModelInfo {
 	description: string | null;
 	has_readme: boolean;
 	has_fp16: boolean;
+	/** Execution providers the model can't run on (config_model.json). */
+	exclude_providers: string[];
 	disabled: boolean;
 }
 
