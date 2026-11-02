@@ -175,7 +175,9 @@ class OnnxModel:
                 f'{self.modelname}.samples_session was not set before '
                 f'initialize(); the session needs a fixed input length.')
         path = os.path.join(os.path.abspath(self.model_dir), 'model.onnx')
-        self.model = make_session(path, self.processor, self.samples_session)
+        self.model = make_session(
+            path, self.processor, self.samples_session,
+            exclude=tuple(self.config.get('exclude_providers', ())))
         self.name_in = self.model.get_inputs()[0].name
 
     def pad(self, audiosamples, length):

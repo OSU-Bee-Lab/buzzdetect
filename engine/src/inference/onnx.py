@@ -108,14 +108,26 @@ def _warn_once(key, message):
     print(f'WARNING: {message}', file=sys.stderr, flush=True)
 
 
-def providers_for(processor):
-    """(providers, options) to request for a worker running on `processor`."""
+def providers_for(processor, exclude=()):
+    """(providers, options) to request for a worker running on `processor`.
+
+    `exclude` names providers a model has declared it can't run on (its
+    config_model.json "exclude_providers"), e.g. a graph CoreML partitions and
+    then aborts on at run time. That failure is a hard abort inside Metal, not
+    an exception, so it can't be caught and retried; the model has to say so.
+    """
     if processor != 'GPU':
         return ['CPUExecutionProvider'], [{}]
 
     available = ort.get_available_providers()
     for name, options in GPU_PROVIDERS:
         if name not in available:
+            continue
+        if name in exclude:
+            _warn_once(
+                f'excluded-{name}',
+                f'This model does not support {name}; running on CPU instead.'
+            )
             continue
         options = dict(options)
         if allow_fp16() and name == 'CoreMLExecutionProvider':
@@ -131,7 +143,7 @@ def providers_for(processor):
     return ['CPUExecutionProvider'], [{}]
 
 
-def path_for(path_onnx, processor):
+def path_for(path_onnx, processor, exclude=()):
     """Which of a model's graphs to load: the fp32 one, or its fp16 sibling.
 
     Reduced precision only means anything where a provider can act on it, so a
@@ -139,7 +151,7 @@ def path_for(path_onnx, processor):
     """
     if not (allow_fp16() and processor == 'GPU'):
         return path_onnx
-    requested, _ = providers_for(processor)
+    requested, _ = providers_for(processor, exclude)
     if not fp16_supported(requested[0]):
         return path_onnx
 
@@ -162,7 +174,7 @@ def path_for(path_onnx, processor):
     return path_fp16
 
 
-def make_session(path_onnx, processor, samples):
+def make_session(path_onnx, processor, samples, exclude=()):
     """Build an InferenceSession pinned to a fixed input length.
 
     `samples` fixes the graph's one free dimension. onnxruntime does this
@@ -172,11 +184,11 @@ def make_session(path_onnx, processor, samples):
 
     Complains if it didn't get the GPU it asked for.
     """
-    requested, options = providers_for(processor)
+    requested, options = providers_for(processor, exclude)
 
     so = ort.SessionOptions()
     so.add_free_dimension_override_by_name(DIM_SAMPLES, samples)
-    path = path_for(path_onnx, processor)
+    path = path_for(path_onnx, processor, exclude)
     try:
         session = ort.InferenceSession(path, so, providers=requested,
                                        provider_options=options)
