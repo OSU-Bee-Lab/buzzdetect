@@ -1244,7 +1244,7 @@ Locked once an output folder has results, since results at different gains aren'
 					{run.stageLabel.replace(/…$/, '')}<span class="ellipsis" aria-hidden="true"
 					></span>
 				{:else if run.stopped}
-					{run.error ? 'Error — see log' : run.cancelled ? 'Stopped' : 'Analysis complete!'}
+					{#if run.error}Error — see log{:else if run.cancelled}Stopped{:else if run.noAudio}<span class="no-audio">No audio found</span>{:else}Analysis complete!{/if}
 				{:else}
 					Ready
 				{/if}
@@ -1968,6 +1968,10 @@ Locked once an output folder has results, since results at different gains aren'
 		gap: 1rem;
 		min-width: 0;
 		overflow: hidden;
+	}
+
+	.no-audio {
+		color: #c98a2b;
 	}
 
 	.header {

@@ -524,6 +524,9 @@ class AnalysisRun {
 	// rather than running to completion or dying on its own. Distinguishes
 	// the "Stopped" header from "Analysis complete!" on a clean finish.
 	cancelled = $state(false);
+	// The engine's discovery walk found no audio it can read (manifest_done with
+	// count 0), so the clean finish is really nothing having been analyzed.
+	noAudio = $state(false);
 	startedAt = $state<number | null>(null);
 	summary = $state<RunSummary | null>(null);
 	// How far through startup the engine has reported getting. Only ever
@@ -695,6 +698,7 @@ class AnalysisRun {
 		this.cancelled = false;
 		this.stopping = false;
 		this.summary = null;
+		this.noAudio = false;
 		this.stage = 'launching';
 		const now = Date.now();
 		this.now = now;
@@ -799,6 +803,7 @@ class AnalysisRun {
 			}
 			case 'manifest_done': {
 				this.ctx.discoveryDone = true;
+				if (payload.count === 0) this.noAudio = true;
 				break;
 			}
 			case 'file_skip': {

@@ -112,6 +112,12 @@ describe('discovery', () => {
 		expect(run.tree.finalized).toBe(true);
 	});
 
+	it('flags a walk that found no audio', () => {
+		expect(run.noAudio).toBe(false);
+		run.handleEvent({ event: 'manifest_done', count: 0 });
+		expect(run.noAudio).toBe(true);
+	});
+
 	it('tolerates a manifest event with no sizes', () => {
 		run.handleEvent({ event: 'manifest', paths: ['a.wav'] });
 		expect(file(run.tree, 'a.wav').bytes).toBe(0);
