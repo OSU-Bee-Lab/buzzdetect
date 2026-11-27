@@ -5,6 +5,7 @@ import {
 	describeVia,
 	formatSize,
 	groupModels,
+	commercialFlag,
 	inheritedTerms,
 	type ModelLicenses,
 	type ModelRow
@@ -131,6 +132,34 @@ describe('licence terms', () => {
 		});
 		expect(terms[0]).toBe('Non-commercial use only, inherited from AVES2 (CC-BY-NC-SA-4.0).');
 		expect(terms[1]).toContain('under CC-BY-NC-SA-4.0');
+	});
+
+	it('separates an unstated weights licence from a non-commercial one', () => {
+		const terms = inheritedTerms({
+			commercial_use: false,
+			share_alike: [],
+			weights_licence_unstated: ['ms_beats'],
+			components: [
+				{ id: 'perch', name: 'Perch v2', spdx: 'Apache-2.0', commercial_use: true },
+				{
+					id: 'ms_beats',
+					name: 'BEATs',
+					spdx: 'NOASSERTION',
+					commercial_use: false,
+					weights_licence_stated: false
+				}
+			]
+		});
+		expect(terms[0]).toBe('Non-commercial use only.');
+		expect(terms[1]).toContain('No stated licence for the weights of BEATs');
+	});
+
+	it('flags a non-commercial model, and only that', () => {
+		expect(commercialFlag({ commercial_use: false })).toBe(
+			'This model cannot be used for commercial purposes.'
+		);
+		expect(commercialFlag(licensed)).toBeNull();
+		expect(commercialFlag(null)).toBeNull();
 	});
 
 	it('explains how a source got into a student', () => {

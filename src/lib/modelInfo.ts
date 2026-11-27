@@ -40,6 +40,9 @@ export interface ModelLicenses {
 	model?: { authors?: string[]; publisher?: string; spdx?: string; source?: string };
 	commercial_use?: boolean;
 	share_alike?: string[];
+	/** Sources whose weights carry no stated licence (their bundled licence
+	 * covers code only); also marked per component. */
+	weights_licence_unstated?: string[];
 	components?: LicenseComponent[];
 }
 
@@ -57,6 +60,8 @@ export interface LicenseComponent {
 	via?: string[];
 	commercial_use?: boolean;
 	share_alike?: boolean;
+	/** false when the authors state no licence for the weights. */
+	weights_licence_stated?: boolean;
 	/** The licence text first, then anything else that travels with it. */
 	files?: { name: string; label: string }[];
 }
@@ -167,8 +172,13 @@ export function inheritedTerms(licenses: ModelLicenses | null): string[] {
 	if (!licenses) return [];
 	const comps = licenses.components ?? [];
 	const terms: string[] = [];
+	const unstated = comps.filter(
+		(c) => c.weights_licence_stated === false || licenses.weights_licence_unstated?.includes(c.id)
+	);
 	if (licenses.commercial_use === false) {
-		const from = comps.filter((c) => c.commercial_use === false).map((c) => `${c.name} (${c.spdx})`);
+		const from = comps
+			.filter((c) => c.commercial_use === false && !unstated.includes(c))
+			.map((c) => `${c.name} (${c.spdx})`);
 		terms.push(`Non-commercial use only${from.length ? `, inherited from ${from.join(', ')}` : ''}.`);
 	}
 	if (licenses.share_alike?.length) {
@@ -176,7 +186,21 @@ export function inheritedTerms(licenses: ModelLicenses | null): string[] {
 			`Share-alike: redistribute this model, or anything adapted from it, under ${licenses.share_alike.join(' and ')}.`
 		);
 	}
+	if (unstated.length) {
+		terms.push(
+			`No stated licence for the weights of ${unstated.map((c) => c.name).join(', ')}: ` +
+				'the bundled licence covers their code only. Research use only until the authors state terms.'
+		);
+	}
 	return terms;
+}
+
+/** The one-line flag the model viewer shows under a model's name; null when
+ * the model may be used commercially, or predates recorded licences. */
+export function commercialFlag(licenses: ModelLicenses | null): string | null {
+	return licenses?.commercial_use === false
+		? 'This model cannot be used for commercial purposes.'
+		: null;
 }
 
 export type LinkTarget =

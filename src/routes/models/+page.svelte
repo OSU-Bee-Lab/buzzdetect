@@ -20,6 +20,7 @@
 		describeVia,
 		formatSize,
 		groupModels,
+		commercialFlag,
 		inheritedTerms,
 		type ModelDetails,
 		type ModelInfo,
@@ -48,6 +49,7 @@
 	);
 	const components = $derived(details?.licenses?.components ?? []);
 	const terms = $derived(inheritedTerms(details?.licenses ?? null));
+	const noncommercial = $derived(commercialFlag(details?.licenses ?? null));
 	const provenance = $derived.by(() => {
 		const md = details?.metadata ?? {};
 		const own = details?.licenses?.model;
@@ -337,6 +339,12 @@
 		<div class="content" bind:this={body}>
 		{#if selected}
 			<h1>{selected}</h1>
+			{#if noncommercial}
+				<p class="flag-noncommercial">
+					{noncommercial}
+					<button type="button" class="link" onclick={() => (view = 'attribution')}>Why?</button>
+				</p>
+			{/if}
 			{#if descriptionHtml}
 				<!-- eslint-disable-next-line svelte/no-at-html-tags -- sanitized above -->
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -865,6 +873,24 @@
 
 	.attribution .hash {
 		font-size: 0.8em;
+	}
+
+	.flag-noncommercial {
+		margin: 0 0 0.75rem;
+		padding: 0.4rem 0.75rem;
+		border-left: 3px solid #d98a1c;
+		background: rgba(217, 138, 28, 0.1);
+		font-weight: 600;
+	}
+
+	.flag-noncommercial button.link {
+		font-weight: normal;
+		background: none;
+		border: none;
+		padding: 0 0 0 0.5rem;
+		color: inherit;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 
 	.attribution .terms {
