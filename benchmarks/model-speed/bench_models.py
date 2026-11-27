@@ -43,8 +43,12 @@ def discover(root='models'):
 def session_samples(config, seconds):
     """Same arithmetic as OnnxModel.session_length / n_frames."""
     n = int(round(seconds * config['samplerate']))
-    hop = np.float32(1.0) / np.float32(config['samples_hop'])
-    frames = 1 + int(np.ceil(np.float32(max(0, n - config['samples_min'])) * hop))
+    after = max(0, n - config['samples_min'])
+    if config.get('exact_hop_division', False):
+        frames = 1 + -(-after // config['samples_hop'])
+    else:
+        hop = np.float32(1.0) / np.float32(config['samples_hop'])
+        frames = 1 + int(np.ceil(np.float32(after) * hop))
     return n, config['samples_min'] + config['samples_hop'] * frames
 
 

@@ -105,6 +105,50 @@ class TestNFrames(unittest.TestCase):
                 self.assertEqual(self.m.n_frames(n), exact + 1)
 
 
+class TestExactHopDivision(unittest.TestCase):
+    """A model that frames in integers (the distilled students) must not get the float32 form's extra frame."""
+
+    def student(self, exact=True):
+        m = model()
+        m.samples_min = m.samples_hop            # a front end whose window equals its hop
+        m.exact_hop_division = exact
+        return m
+
+    def test_defaults_to_the_float32_form(self):
+        self.assertFalse(model().exact_hop_division)
+
+    def test_a_whole_frame_chunk_is_exactly_its_frames(self):
+        # 200 s is 208 whole frames. The float32 form says 209, which writes a padded frame into the results.
+        m = self.student()
+        for k in (7, 208):
+            with self.subTest(frames=k):
+                self.assertEqual(m.n_frames(k * m.samples_hop), k)
+        self.assertEqual(self.student(exact=False).n_frames(208 * 15360), 209)
+
+    def test_exact_agrees_with_integer_ceiling_everywhere(self):
+        m = self.student()
+        for n in range(1, 40 * m.samples_hop, 977):
+            with self.subTest(n=n):
+                self.assertEqual(m.n_frames(n), max(1, -(-n // m.samples_hop)))
+
+    def test_the_key_must_be_a_bool(self):
+        import json
+        import tempfile
+        from src import config as cfg
+        with tempfile.TemporaryDirectory() as tmp:
+            d = os.path.join(tmp, 'bad')
+            os.makedirs(d)
+            with open(os.path.join(cfg.DIR_MODELS, MODEL, 'config_model.json')) as f:
+                c = json.load(f)
+            c['exact_hop_division'] = 'yes'
+            with open(os.path.join(d, 'config_model.json'), 'w') as f:
+                json.dump(c, f)
+            with unittest.mock.patch.dict(os.environ, {cfg.ENV_MODELS_PATH: tmp}):
+                with self.assertRaises(ValueError) as e:
+                    load_model('bad', framehop_prop=1, initialize=False)
+        self.assertIn('exact_hop_division', str(e.exception))
+
+
 class TestSessionLength(unittest.TestCase):
     def setUp(self):
         self.m = model()

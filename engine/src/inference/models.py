@@ -20,6 +20,14 @@ REQUIRED_CONFIG_KEYS = {
     'samples_min': int,       # fewest samples that produce a frame (STFT overhang)
 }
 
+# Keys a config may carry but need not. A model without one behaves as the default says.
+OPTIONAL_CONFIG_KEYS = {
+    # False (the default): the graph divides by the hop as a float32 multiply by the reciprocal, as tf2onnx
+    # emits YAMNet's framing, so it returns one extra frame at some exact multiples of the hop (see n_frames).
+    # True: the graph divides in integers, so ceil((n - samples_min) / samples_hop) is exact.
+    'exact_hop_division': bool,
+}
+
 
 def _validate_config(modelname, config):
     missing = [k for k in REQUIRED_CONFIG_KEYS if k not in config]
@@ -36,6 +44,11 @@ def _validate_config(modelname, config):
             raise ValueError(
                 f'{modelname}/config_model.json: "{key}" must be '
                 f'{getattr(types, "__name__", types)}, got {value!r}')
+    for key, type_ in OPTIONAL_CONFIG_KEYS.items():
+        if key in config and not isinstance(config[key], type_):
+            raise ValueError(
+                f'{modelname}/config_model.json: "{key}" must be '
+                f'{type_.__name__}, got {config[key]!r}')
     if not config['classes'] or not all(
             isinstance(c, str) for c in config['classes']):
         raise ValueError(
@@ -81,6 +94,8 @@ class OnnxModel:
         # to it. Larger than samples_hop, because the front end's STFT window
         # overhangs the frame it belongs to.
         self.samples_min = config['samples_min']
+        # How the graph divides by the hop; see OPTIONAL_CONFIG_KEYS and n_frames.
+        self.exact_hop_division = config.get('exact_hop_division', False)
 
         # The patch hop is welded to the patch window inside the exported
         # graph, so an overlapping framehop cannot be honoured. Refuse it
@@ -125,19 +140,29 @@ class OnnxModel:
         up to a whole patch plus the STFT window's overhang -- so this is not
         ceil(n_samples / samples_hop).
 
-        And the hop division is a float32 multiply by the reciprocal of the
-        hop, not a division. tf2onnx emits it that way, and it matters: 1/15360
-        is not exact in float32, so at some exact multiples of the hop the
-        quotient lands just above the integer and the ceil returns one more
-        frame than real arithmetic would. 61680 samples and 3210480 samples are
-        two such lengths. Doing this in float64 is wrong by one frame there,
-        which would silently drop a frame of audio off the end of a chunk.
+        And, unless the model sets `exact_hop_division`, the hop division is a
+        float32 multiply by the reciprocal of the hop, not a division. tf2onnx
+        emits it that way, and it matters: 1/15360 is not exact in float32, so
+        at some exact multiples of the hop the quotient lands just above the
+        integer and the ceil returns one more frame than real arithmetic would.
+        61680 samples and 3210480 samples are two such lengths. Doing this in
+        float64 is wrong by one frame there, which would silently drop a frame
+        of audio off the end of a chunk.
+
+        A model whose front end frames in integers (the distilled students) has
+        no such quirk, and the float32 form over-counts it by one frame at every
+        exact multiple of the hop -- including every whole-frame chunk -- which
+        writes a frame computed from padding into the results. Those models say
+        so with `exact_hop_division` in config_model.json, and get exact
+        integer ceiling division here.
 
         buzzdetect-training's export tool checks this against the graph at
         every exact multiple of the hop before it ships a model.
         """
         if n_samples <= 0:
             return 0
+        if self.exact_hop_division:
+            return 1 + -(-max(0, n_samples - self.samples_min) // self.samples_hop)
         after = np.float32(max(0, n_samples - self.samples_min))
         reciprocal = np.float32(1.0) / np.float32(self.samples_hop)
         return 1 + int(np.ceil(after * reciprocal))
