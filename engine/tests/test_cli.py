@@ -122,6 +122,8 @@ class TestAnalysis(EngineTestCase):
         manifest = read_manifest(self.dir_out)
         self.assertEqual(manifest['modelname'], MODEL)
         self.assertEqual(manifest['output_mode'], 'activations')
+        # A CPU worker only ever runs the full-precision graph.
+        self.assertEqual(manifest['inference_dtype'], 'fp32')
 
     def test_it_leaves_a_log_beside_the_results(self):
         self.assertTrue(any(n.endswith('.log') for n in os.listdir(self.dir_out)))
@@ -300,6 +302,42 @@ class TestManifestLock(EngineTestCase):
         before = read(path)
         self.analyze('--classes_out', 'frog', 'ins_buzz')
         self.assertEqual(read(path), before)
+
+
+class TestInferenceDtypeLock(EngineTestCase):
+    """A folder written in fp16 refuses an fp32 run, and the reverse. Faked by
+    editing the manifest, so it runs on machines with no GPU at all."""
+
+    def test_a_folder_recorded_at_another_precision_is_refused(self):
+        self.add_wav('siteA/rec.wav', seconds=3)
+        self.analyze()
+        path = os.path.join(self.dir_out, FNAME_MANIFEST)
+        manifest = json.loads(read(path))
+        manifest['inference_dtype'] = 'fp16'
+        with open(path, 'w') as f:
+            json.dump(manifest, f)
+
+        self.add_wav('siteA/other.wav', seconds=3)
+        # 'y' is what the desktop app always answers; it must not adopt this.
+        run = self.analyze(stdin='y\n')
+        self.assertIn("inference_dtype: existing='fp16', requested='fp32'", run.stdout + run.stderr)
+        self.assertEqual(run.of('chunk_done'), [])
+        self.assertFalse(os.path.exists(self.results('siteA/other')))
+        self.assertEqual(read_manifest(self.dir_out)['inference_dtype'], 'fp16')
+
+    def test_a_folder_from_before_it_was_recorded_gains_it(self):
+        self.add_wav('siteA/rec.wav', seconds=3)
+        self.analyze()
+        path = os.path.join(self.dir_out, FNAME_MANIFEST)
+        manifest = json.loads(read(path))
+        del manifest['inference_dtype']
+        with open(path, 'w') as f:
+            json.dump(manifest, f)
+
+        self.add_wav('siteA/other.wav', seconds=3)
+        self.analyze()
+        self.assertTrue(os.path.exists(self.results('siteA/other')))
+        self.assertEqual(read_manifest(self.dir_out)['inference_dtype'], 'fp32')
 
 
 class TestDetections(EngineTestCase):

@@ -27,6 +27,18 @@ def _file_size(path):
         return 0
 
 
+def dtype_conflict(inference_dtype, analyzers_cpu):
+    """The refusal message for a run that would mix number formats, else None."""
+    if inference_dtype == 'fp16' and analyzers_cpu > 0:
+        return (
+            'Reduced precision (fp16) is on and this run has both GPU and CPU '
+            'analyzers. CPU analyzers always run at full precision (fp32), so '
+            'the results would mix two precisions that differ by about 0.02. '
+            'Set CPU analyzers to 0, or turn off reduced precision.'
+        )
+    return None
+
+
 def run_worker(workerclass, **kwargs):
     """Run one worker to completion, and end the analysis if it can't.
 
@@ -126,6 +138,10 @@ class Analyzer:
         self.classes_out = self._setup_classes_out(classes_out)
         self.threshold = self._setup_threshold(precision)
 
+        # Decided once, here, rather than by each worker as it builds its
+        # session: the manifest records it before any worker starts.
+        self.inference_dtype = self.model.run_dtype(self.coordinator.analyzers_gpu)
+
         self.timer_total = Timer()
 
         if self.dir_out is None:
@@ -214,6 +230,7 @@ class Analyzer:
             f'Output directory: {self.dir_out}\n'
             f'CPU analyzers: {self.coordinator.analyzers_cpu}\n'
             f'GPU analyzers: {self.coordinator.analyzers_gpu}\n'
+            f'Inference precision: {self.inference_dtype}\n'
             f'Chunk length: {self.chunklength}s\n'
             f'Streamers: {self.coordinator.streamers_total}\n'
             f'Queue depth: {self.coordinator.queue_depth}\n'
@@ -305,6 +322,22 @@ class Analyzer:
             t.start()
 
 
+    def _check_dtype(self):
+        """Refuse a run that would compute results in two number formats.
+
+        A GPU worker given the model's fp16 graph shifts activations by ~2e-2;
+        a CPU worker always runs fp32. Chunks go to whichever worker is free,
+        so a run with both would scatter the two through one set of results.
+        Returns False (and ends the analysis) if that is what was asked for.
+        """
+        msg = dtype_conflict(self.inference_dtype, self.coordinator.analyzers_cpu)
+        if msg is not None:
+            self.coordinator.exit_analysis(
+                ExitSignal(message=msg, level='ERROR', end_reason='settings conflict')
+            )
+            return False
+        return True
+
     def _check_manifest(self):
         """Guard against writing schema-incompatible results into an existing
         output folder (e.g. resuming with a different neuron set). Returns False
@@ -316,6 +349,7 @@ class Analyzer:
             classes_out=self.classes_out,
             full_quality_decode=self.full_quality_decode,
             gain=self.gain,
+            inference_dtype=self.inference_dtype,
             framelength_s=self.model.framelength_s,
             thresholds=self.model.config.get('thresholds'),
             dir_audio=self.dir_audio,
@@ -462,7 +496,7 @@ class Analyzer:
         emit_progress('stage', name='scanning')
         self._cleanup_finalframe_files()
 
-        if not self._check_manifest():
+        if not self._check_dtype() or not self._check_manifest():
             self.coordinator.q_log.put(AssignLog(message='', level_str='INFO', terminate=True))
             self.thread_logger.join()
             return True

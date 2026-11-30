@@ -174,6 +174,20 @@ def path_for(path_onnx, processor, exclude=()):
     return path_fp16
 
 
+def run_dtype(path_onnx, analyzers_gpu, exclude=()):
+    """The number format a run's results are computed in: 'fp16' or 'fp32'.
+
+    'fp16' exactly when the run has a GPU worker and that worker will load the
+    model's reduced-precision graph -- path_for's answer, so the same rules on
+    every platform: fp16 asked for, a GPU provider this onnxruntime offers, and
+    a model.fp16.onnx to load. CPU workers are always fp32, which is why a run
+    that is 'fp16' must not have any (see analyze.Analyzer).
+    """
+    if analyzers_gpu > 0 and path_for(path_onnx, 'GPU', exclude) != path_onnx:
+        return 'fp16'
+    return 'fp32'
+
+
 def make_session(path_onnx, processor, samples, exclude=()):
     """Build an InferenceSession pinned to a fixed input length.
 
@@ -197,16 +211,14 @@ def make_session(path_onnx, processor, samples, exclude=()):
             raise
         # An fp16 graph exported before buzzdetect-training's unfuse_conv_relu
         # carries fp16 FusedConv nodes, which nothing on an x86 CUDA machine
-        # has a kernel for. Full precision, with full-precision options, is
-        # always loadable.
-        _warn_once(
-            'fp16-failed',
-            f'The reduced-precision graph would not load ({str(e).splitlines()[0][:200]}). '
-            'Running at full precision; updating the model may fix this.'
-        )
-        options = [dict(dict(GPU_PROVIDERS)[requested[0]]), {}]
-        session = ort.InferenceSession(path_onnx, so, providers=requested,
-                                       provider_options=options)
+        # has a kernel for. This used to fall back to the fp32 graph, but the
+        # run's precision is decided before any worker starts and recorded in
+        # the output folder's manifest (run_dtype), so quietly running fp32
+        # would write results the manifest misdescribes.
+        raise RuntimeError(
+            f'The reduced-precision (fp16) graph would not load on this machine '
+            f'({str(e).splitlines()[0][:200]}). Turn off reduced precision, or '
+            f'update the model, which may fix this.') from e
 
     if processor == 'GPU' and requested[0] != 'CPUExecutionProvider':
         got = session.get_providers()

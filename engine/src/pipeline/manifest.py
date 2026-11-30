@@ -16,6 +16,16 @@ KEYS_LOCKED = ('modelname', 'output_mode', 'classes_out', 'precision', 'framehop
 # was recorded, so those runs were at unity.
 KEYS_LEGACY = {'full_quality_decode': True, 'gain': 1.0}
 
+# Locked once recorded, but with no legacy default: the number format the model
+# ran in, 'fp32' or 'fp16' (a GPU worker given the model's reduced-precision
+# graph). fp16 shifts activations by ~2e-2, so a folder must not hold both.
+# Nothing recorded it before, and a folder written then may hold either --
+# fp16 was already on by default on Apple silicon -- so an old manifest is
+# taken at its word for nothing: it gains the key on its next run, and is
+# locked from then on. Not to be confused with `precision`, which is the
+# detection threshold.
+KEYS_LOCKED_ONCE_RECORDED = ('inference_dtype',)
+
 # Recorded for whoever reads the results, never compared: both follow from the
 # model, which is locked already. `thresholds` is the model's suggested
 # per-class threshold (config_model.json, written by buzzdetect-training), so a
@@ -32,13 +42,16 @@ KEYS_LATEST = ('dir_audio', 'dir_out')
 
 def build_manifest(modelname, framehop_prop, precision, classes_out,
                    framelength_s=None, thresholds=None, dir_audio=None, dir_out=None,
-                   full_quality_decode=False, gain=1.0):
+                   full_quality_decode=False, gain=1.0, inference_dtype=None):
     output_mode = 'detections' if precision is not None else 'activations'
     info = {
         'framelength_s': framelength_s,
         'thresholds': thresholds,
         'dir_audio': os.path.abspath(dir_audio) if dir_audio else None,
         'dir_out': os.path.abspath(dir_out) if dir_out else None,
+        # None when the caller can't know it yet (buzzdetect_cli's pre-run
+        # reconcile); the analysis itself always records it.
+        'inference_dtype': inference_dtype,
     }
     return {
         'modelname': modelname,
@@ -87,6 +100,10 @@ def diff_manifests(existing, current):
                 conflicts.append(f"output classes differ ({'; '.join(parts)})")
         elif old != new:
             conflicts.append(f"{key}: existing={old!r}, requested={new!r}")
+    for key in KEYS_LOCKED_ONCE_RECORDED:
+        old, new = existing.get(key), current.get(key)
+        if old is not None and new is not None and old != new:
+            conflicts.append(f"{key}: existing={old!r}, requested={new!r}")
     return conflicts
 
 
@@ -105,7 +122,8 @@ def check_or_write_manifest(dir_out, manifest):
 
     conflicts = diff_manifests(existing, manifest)
     if not conflicts:
-        update = {k: manifest[k] for k in KEYS_INFO if k in manifest and k not in existing}
+        update = {k: manifest[k] for k in KEYS_INFO + KEYS_LOCKED_ONCE_RECORDED
+                  if k in manifest and k not in existing}
         update.update({k: manifest[k] for k in KEYS_LATEST
                        if k in manifest and existing.get(k) != manifest[k]})
         if update:

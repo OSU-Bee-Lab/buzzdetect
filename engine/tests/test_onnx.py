@@ -159,6 +159,43 @@ class TestPathFor(ProviderTestCase):
             self.assertEqual(onnx.path_for(self.fp32, 'GPU'), self.fp32)
 
 
+class TestRunDtype(ProviderTestCase):
+    """The precision a whole run is recorded at. Same rules on every platform:
+    only the provider list differs between CUDA, ROCm and CoreML machines."""
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = self.enterContext(__import__('tempfile').TemporaryDirectory())
+        self.fp32 = os.path.join(self.tmp, 'model.onnx')
+        open(self.fp32, 'w').close()
+        open(os.path.join(self.tmp, onnx.FNAME_FP16), 'w').close()
+
+    def test_fp16_on_any_gpu_provider_with_a_gpu_worker(self):
+        os.environ[onnx.ENV_ALLOW_FP16] = '1'
+        for provider in (CUDA, ROCM, COREML):
+            with self.subTest(provider=provider), available(provider, CPU):
+                self.assertEqual(onnx.run_dtype(self.fp32, 1), 'fp16')
+
+    def test_no_gpu_worker_means_fp32_whatever_is_asked(self):
+        os.environ[onnx.ENV_ALLOW_FP16] = '1'
+        with available(CUDA, CPU):
+            self.assertEqual(onnx.run_dtype(self.fp32, 0), 'fp32')
+
+    def test_not_asked_for_means_fp32(self):
+        with available(COREML, CPU):
+            self.assertEqual(onnx.run_dtype(self.fp32, 1), 'fp32')
+
+    def test_no_gpu_provider_means_fp32(self):
+        os.environ[onnx.ENV_ALLOW_FP16] = '1'
+        with available(CPU), mock.patch('builtins.print'):
+            self.assertEqual(onnx.run_dtype(self.fp32, 1), 'fp32')
+
+    def test_a_model_that_excludes_the_only_gpu_provider_is_fp32(self):
+        os.environ[onnx.ENV_ALLOW_FP16] = '1'
+        with available(COREML, CPU):
+            self.assertEqual(onnx.run_dtype(self.fp32, 1, exclude=(COREML,)), 'fp32')
+
+
 class TestGpuProvidersAvailable(ProviderTestCase):
     def test_reports_only_gpu_providers(self):
         with available(CUDA, CPU):
@@ -248,23 +285,19 @@ class TestMakeSession(ProviderTestCase):
             onnx.make_session('/models/m/model.onnx', 'GPU', 16000)
         self.assertEqual(onnx._warned, set())
 
-    def test_an_fp16_graph_that_will_not_load_falls_back_to_fp32(self):
+    def test_an_fp16_graph_that_will_not_load_is_an_error_not_a_quiet_fp32_run(self):
+        # The run's precision is in the output folder's manifest before any
+        # session is built, so falling back to fp32 here would misdescribe it.
         os.environ[onnx.ENV_ALLOW_FP16] = '1'
-        session = mock.Mock()
-        session.get_providers.return_value = [COREML, CPU]
-        built = mock.Mock(side_effect=[RuntimeError('no kernel for FusedConv'), session])
-        with available(COREML, CPU), \
+        built = mock.Mock(side_effect=RuntimeError('no kernel for FusedConv'))
+        with available(CUDA, CPU), \
                 mock.patch.object(onnx.os.path, 'exists', return_value=True), \
                 mock.patch.object(onnx.ort, 'InferenceSession', built), \
                 mock.patch('builtins.print'):
-            self.assertIs(onnx.make_session('/models/m/model.onnx', 'GPU', 16000), session)
-        first, second = built.call_args_list
-        self.assertTrue(first.args[0].endswith(onnx.FNAME_FP16))
-        self.assertEqual(second.args[0], '/models/m/model.onnx')
-        # And with the fp32 options: ALL would send an fp32 graph to the
-        # Neural Engine's NeuralNetwork path.
-        self.assertEqual(second.kwargs['provider_options'][0]['MLComputeUnits'], 'CPUAndGPU')
-        self.assertIn('fp16-failed', onnx._warned)
+            with self.assertRaises(RuntimeError) as caught:
+                onnx.make_session('/models/m/model.onnx', 'GPU', 16000)
+        self.assertEqual(built.call_count, 1)
+        self.assertIn('reduced precision', str(caught.exception))
 
     def test_an_fp32_graph_that_will_not_load_still_raises(self):
         built = mock.Mock(side_effect=RuntimeError('broken'))

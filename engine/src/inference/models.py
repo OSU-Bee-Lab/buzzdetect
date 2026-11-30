@@ -167,6 +167,19 @@ class OnnxModel:
         reciprocal = np.float32(1.0) / np.float32(self.samples_hop)
         return 1 + int(np.ceil(after * reciprocal))
 
+    @property
+    def path_onnx(self):
+        return os.path.join(os.path.abspath(self.model_dir), 'model.onnx')
+
+    @property
+    def exclude_providers(self):
+        return tuple(self.config.get('exclude_providers', ()))
+
+    def run_dtype(self, analyzers_gpu):
+        """'fp16' or 'fp32': what a run with this many GPU workers computes in."""
+        from src.inference.onnx import run_dtype
+        return run_dtype(self.path_onnx, analyzers_gpu, self.exclude_providers)
+
     def initialize(self):
         from src.inference.onnx import make_session
 
@@ -174,10 +187,9 @@ class OnnxModel:
             raise RuntimeError(
                 f'{self.modelname}.samples_session was not set before '
                 f'initialize(); the session needs a fixed input length.')
-        path = os.path.join(os.path.abspath(self.model_dir), 'model.onnx')
         self.model = make_session(
-            path, self.processor, self.samples_session,
-            exclude=tuple(self.config.get('exclude_providers', ())))
+            self.path_onnx, self.processor, self.samples_session,
+            exclude=self.exclude_providers)
         self.name_in = self.model.get_inputs()[0].name
 
     def pad(self, audiosamples, length):

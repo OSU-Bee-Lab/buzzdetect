@@ -153,6 +153,60 @@ class TestDiff(unittest.TestCase):
         self.assertEqual(mf.diff_manifests(activations(), current), [])
 
 
+class TestInferenceDtype(unittest.TestCase):
+    """fp16 and fp32 results must not share a folder, but folders from before
+    the key existed may hold either, so they are not assumed to be one."""
+
+    def at(self, dtype):
+        return mf.build_manifest('m', 1, None, ['a'], inference_dtype=dtype)
+
+    def test_recorded_when_known(self):
+        self.assertEqual(self.at('fp16')['inference_dtype'], 'fp16')
+
+    def test_not_recorded_when_unknown(self):
+        self.assertNotIn('inference_dtype', self.at(None))
+
+    def test_a_change_conflicts(self):
+        conflicts = mf.diff_manifests(self.at('fp32'), self.at('fp16'))
+        self.assertTrue(any('inference_dtype' in c for c in conflicts))
+
+    def test_a_manifest_from_before_it_was_recorded_accepts_either(self):
+        legacy = self.at(None)
+        self.assertEqual(mf.diff_manifests(legacy, self.at('fp16')), [])
+        self.assertEqual(mf.diff_manifests(legacy, self.at('fp32')), [])
+
+    def test_a_caller_that_does_not_know_it_is_not_refused(self):
+        # buzzdetect_cli's reconcile runs before the model is loaded.
+        self.assertEqual(mf.diff_manifests(self.at('fp16'), self.at(None)), [])
+
+    def test_an_old_folder_gains_it_and_is_locked_from_then_on(self):
+        with tempfile.TemporaryDirectory() as dir_out:
+            mf.write_manifest(dir_out, self.at(None))
+            ok, _ = mf.check_or_write_manifest(dir_out, self.at('fp16'))
+            self.assertTrue(ok)
+            self.assertEqual(mf.read_manifest(dir_out)['inference_dtype'], 'fp16')
+            ok, msg = mf.check_or_write_manifest(dir_out, self.at('fp32'))
+            self.assertFalse(ok)
+            self.assertIn('inference_dtype', msg)
+
+
+class TestDtypeConflict(unittest.TestCase):
+    """analyze.dtype_conflict: CPU workers are fp32, so an fp16 run has none."""
+
+    def setUp(self):
+        from src.analyze import dtype_conflict
+        self.conflict = dtype_conflict
+
+    def test_fp16_with_a_cpu_worker_is_refused(self):
+        self.assertIn('CPU analyzers', self.conflict('fp16', 1))
+
+    def test_fp16_on_gpu_workers_alone_is_fine(self):
+        self.assertIsNone(self.conflict('fp16', 0))
+
+    def test_fp32_mixes_freely(self):
+        self.assertIsNone(self.conflict('fp32', 2))
+
+
 class TestCheckOrWrite(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
