@@ -1076,6 +1076,11 @@ struct Manifest {
     full_quality_decode: bool,
     // Unity before gain existed.
     gain: f64,
+    // "fp32" or "fp16". None for a manifest written before the engine
+    // recorded it: unlike the two above it has no legacy default, because
+    // such a folder may hold either -- the engine back-fills it on the next
+    // run and locks it from then on (pipeline/manifest.py).
+    inference_dtype: Option<String>,
 }
 
 // buzzdetect writes this into dir_out to record the settings that determine
@@ -1105,11 +1110,16 @@ fn read_manifest(dir_out: String) -> Result<Option<Manifest>, String> {
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
     let gain = value.get("gain").and_then(|v| v.as_f64()).unwrap_or(1.0);
+    let inference_dtype = value
+        .get("inference_dtype")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
     Ok(Some(Manifest {
         modelname,
         classes_out,
         full_quality_decode,
         gain,
+        inference_dtype,
     }))
 }
 
@@ -1867,6 +1877,22 @@ mod tests {
         // no full_quality_decode key: written before it existed, when resampling was HQ
         assert!(manifest.full_quality_decode);
         assert_eq!(manifest.gain, 1.0);
+        // nor inference_dtype, and that one has no default: the folder may hold either
+        assert!(manifest.inference_dtype.is_none());
+    }
+
+    #[test]
+    fn a_manifest_records_the_precision_it_was_run_at() {
+        let dir = std::env::temp_dir().join("buzzdetect-test-manifest-dtype");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("buzzdetect_manifest.json"),
+            r#"{"modelname": "m", "output_mode": "activations", "classes_out": ["a"],
+                "precision": null, "framehop_prop": 1, "inference_dtype": "fp16"}"#,
+        )
+        .unwrap();
+        let manifest = read_manifest(dir.to_string_lossy().into()).unwrap().unwrap();
+        assert_eq!(manifest.inference_dtype.as_deref(), Some("fp16"));
     }
 
     #[test]

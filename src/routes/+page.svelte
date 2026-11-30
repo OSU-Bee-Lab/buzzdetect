@@ -25,6 +25,9 @@
 		classes_out: string[] | null;
 		full_quality_decode: boolean;
 		gain: number;
+		// 'fp32' | 'fp16'; null for a folder from before the engine recorded it,
+		// which may hold either and so matches either.
+		inference_dtype: string | null;
 	}
 
 	// Every installed model, disabled ones included.
@@ -394,11 +397,40 @@
 	// would only fall back to the CPU. Unknown providers (an empty list) don't
 	// count as blocked. The stored GPU setting is left alone, so it comes back
 	// on switching to a model that can use it.
-	const gpuBlockedByModel = $derived(
-		!!gpu?.usable &&
+	function gpuBlockedFor(model: ModelInfo | undefined) {
+		return (
+			!!gpu?.usable &&
 			gpu.providers.length > 0 &&
-			!!currentModel &&
-			gpu.providers.every((p) => currentModel.exclude_providers?.includes(p))
+			!!model &&
+			gpu.providers.every((p) => model.exclude_providers?.includes(p))
+		);
+	}
+	const gpuBlockedByModel = $derived(gpuBlockedFor(currentModel));
+
+	// The number format a launch with these settings computes results in. The
+	// engine decides the same thing (onnx.run_dtype) from the same inputs: a
+	// GPU worker, fp16 asked for, a GPU it can use, and a model with an fp16
+	// graph. A model whose has_fp16 isn't known yet counts as having one.
+	function dtypeFor(s: Settings): 'fp16' | 'fp32' {
+		const model = models.find((m) => m.name === s.modelname);
+		return !!gpu?.usable &&
+			!gpuBlockedFor(model) &&
+			s.analyzersGpu > 0 &&
+			s.gpuFp16 &&
+			model?.has_fp16 !== false
+			? 'fp16'
+			: 'fp32';
+	}
+	const runDtype = $derived(dtypeFor(settings.value));
+	// CPU workers only ever run fp32, so an fp16 run gets none: chunks go to
+	// whichever worker is free, and the two precisions differ by ~0.02. The
+	// stored CPU count is left alone, so it comes back with fp16 off.
+	const cpuOffForFp16 = $derived(runDtype === 'fp16' && settings.value.analyzersCpu > 0);
+	// Unlike the other locked settings this can't simply be set to match: an
+	// fp16 folder needs a usable GPU, which this machine may not have. So it is
+	// an error, like a model mismatch, and the engine refuses it too.
+	const dtypeMismatch = $derived(
+		manifestLocked && !!manifest?.inference_dtype && manifest.inference_dtype !== runDtype
 	);
 	const currentModelDescriptionHtml = $derived(
 		currentModel?.description
@@ -512,7 +544,11 @@
 			// A GPU worker on a model that can't use the GPU would only run on the
 			// CPU, so ask for CPU workers instead.
 			analyzers_cpu:
-				gpuBlockedByModel && s.analyzersGpu > 0 ? Math.max(s.analyzersCpu, 1) : s.analyzersCpu,
+				dtypeFor(s) === 'fp16'
+					? 0
+					: gpuBlockedByModel && s.analyzersGpu > 0
+						? Math.max(s.analyzersCpu, 1)
+						: s.analyzersCpu,
 			analyzers_gpu: gpuBlockedByModel ? 0 : s.analyzersGpu,
 			gpu_fp16: s.gpuFp16,
 			n_streamers: s.nStreamers,
@@ -579,7 +615,8 @@
 			!!settings.value.modelname &&
 			settings.value.classesOut.length > 0 &&
 			gainValid &&
-			!modelMismatch
+			!modelMismatch &&
+			!dtypeMismatch
 	);
 
 	// Edits to a selected, still-editable queued run land in its queue entry.
@@ -988,8 +1025,18 @@ Usually, 1 worker will efficiently use your system's resources, but try adding m
 						?
 					</span>
 				</span>
-				<input type="number" min="0" bind:value={settings.value.analyzersCpu} oninput={() => settings.save()} />
+				{#if cpuOffForFp16}
+					<input type="number" value="0" disabled />
+				{:else}
+					<input type="number" min="0" bind:value={settings.value.analyzersCpu} oninput={() => settings.save()} />
+				{/if}
 			</label>
+			{#if cpuOffForFp16}
+				<p class="hint">
+					CPU analyzers are off while reduced precision is on. They always run at full precision,
+					and one run shouldn't mix the two.
+				</p>
+			{/if}
 			{#if gpu === null}
 				<p class="hint checking">
 					<span class="spinner" aria-hidden="true"></span>
@@ -1204,6 +1251,17 @@ Locked once an output folder has results, since results at different gains aren'
 					<p class="error">
 						Results have already been written to this output folder with model "{manifest?.modelname}".
 						Select that model to continue, or choose a different output folder.
+					</p>
+				{/if}
+				{#if dtypeMismatch}
+					<p class="error">
+						{#if manifest?.inference_dtype === 'fp16'}
+							Results in this output folder were computed at reduced precision (fp16). To add to
+							them, use GPU analyzers with reduced precision on, or choose a different output folder.
+						{:else}
+							Results in this output folder were computed at full precision (fp32). To add to them,
+							turn off reduced precision, or choose a different output folder.
+						{/if}
 					</p>
 				{/if}
 				{#if settings.value.classesOut.length === 0}
