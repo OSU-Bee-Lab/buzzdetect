@@ -77,6 +77,58 @@ class TestSearchDir(unittest.TestCase):
         self.assertEqual(list(search_dir(os.path.join(self.root, 'nope'))), [])
 
 
+
+class TestSearchDirSymlinks(unittest.TestCase):
+    """An audio folder of links into recordings stored elsewhere."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = self.tmp.name
+        self.store = os.path.join(base, 'store')
+        self.root = os.path.join(base, 'audio')
+        os.makedirs(os.path.join(self.store, 'deep'))
+        os.makedirs(self.root)
+        for rel in ('one.wav', 'deep/two.wav'):
+            with open(os.path.join(self.store, rel), 'w') as f:
+                f.write('x')
+        try:
+            os.symlink(self.store, os.path.join(self.root, 'apple'), target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.tmp.cleanup()
+            self.skipTest('cannot create symlinks here')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def link(self, target, name):
+        os.symlink(target, os.path.join(self.root, name), target_is_directory=True)
+
+    def found(self, **kw):
+        return sorted(os.path.relpath(p, self.root).replace(os.sep, '/')
+                      for p in search_dir(self.root, ['wav'], **kw))
+
+    def test_follows_a_linked_directory_under_the_link_name(self):
+        self.assertEqual(self.found(), ['apple/deep/two.wav', 'apple/one.wav'])
+        # The result file is named after the link, not the target.
+        path = next(p for p in search_dir(self.root, ['wav']) if p.endswith('one.wav'))
+        self.assertEqual(build_ident(path, self.root).replace(os.sep, '/'), 'apple/one')
+
+    def test_a_link_to_an_ancestor_does_not_loop(self):
+        os.symlink(self.root, os.path.join(self.store, 'deep', 'up'), target_is_directory=True)
+        self.assertEqual(self.found(), ['apple/deep/two.wav', 'apple/one.wav'])
+
+    def test_a_directory_reached_twice_is_walked_once(self):
+        self.link(self.store, 'banana')
+        # Name order decides which path wins: 'apple' before 'banana'.
+        self.assertEqual(self.found(), ['apple/deep/two.wav', 'apple/one.wav'])
+
+    def test_a_broken_link_is_reported_not_yielded(self):
+        os.symlink(os.path.join(self.store, 'gone.wav'), os.path.join(self.root, 'gone.wav'))
+        broken = []
+        self.assertEqual(self.found(on_broken_link=broken.append),
+                         ['apple/deep/two.wav', 'apple/one.wav'])
+        self.assertEqual([os.path.basename(p) for p in broken], ['gone.wav'])
+
 class TestBuildIdent(unittest.TestCase):
     def test_strips_root_extension_and_leading_slash(self):
         self.assertEqual(build_ident('/data/audio/siteA/rec.wav', '/data/audio'), 'siteA/rec.wav'[:-4])

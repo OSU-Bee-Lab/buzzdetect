@@ -26,11 +26,25 @@ class Timer:
         return total_formatted
 
 
-def search_dir(dir_in, extensions=None):
+def search_dir(dir_in, extensions=None, on_broken_link=None):
     """Walk dir_in and yield matching paths one at a time (rather than
     collecting a full list first), so a caller processing thousands of files
     across a large/slow-to-stat tree can act on each match as it's found
-    instead of blocking until the entire tree has been walked."""
+    instead of blocking until the entire tree has been walked.
+
+    Symlinked directories are followed, so an audio folder can be a set of
+    links into recordings stored elsewhere. Each directory is entered once,
+    by its real identity (device, inode): a link back to an ancestor would
+    otherwise recurse forever, and two links to the same folder would
+    analyze its audio twice. Subdirectories are walked in name order, so
+    which of two such paths wins is stable from run to run.
+
+    Paths are yielded as walked, never resolved: the link's name, not its
+    target's, is what build_ident turns into the result file's name.
+
+    A matching path whose symlink target is missing is not yielded; it is
+    passed to on_broken_link, if given, so the caller can say so.
+    """
     if extensions is not None and not (extensions.__class__ is list and all(e.__class__ is str for e in extensions)):
         raise ValueError("input extensions should be None, or list of strings")
 
@@ -42,10 +56,33 @@ def search_dir(dir_in, extensions=None):
                 extension = extension + "$"
             patterns.append(re.compile(extension.lower()))
 
-    for root, dirs, files in os.walk(dir_in):
+    def identity(path):
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        return st.st_dev, st.st_ino
+
+    seen = {identity(dir_in)}
+
+    for root, dirs, files in os.walk(dir_in, followlinks=True):
+        keep = []
+        for d in sorted(dirs):
+            key = identity(os.path.join(root, d))
+            if key is None or key in seen:
+                continue
+            seen.add(key)
+            keep.append(d)
+        dirs[:] = keep
+
         for file in files:
             path = os.path.join(root, file)
             if patterns is not None and not any(p.search(path.lower()) for p in patterns):
+                continue
+            if not os.path.exists(path):
+                # Only a symlink can be listed and not exist: its target is gone.
+                if on_broken_link is not None:
+                    on_broken_link(path)
                 continue
             yield path
 

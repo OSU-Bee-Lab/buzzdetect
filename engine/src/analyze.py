@@ -369,7 +369,11 @@ class Analyzer:
         # list while the walk is still going, rather than waiting for the
         # entire (possibly large, possibly network-mounted) tree to finish
         # being walked before showing anything.
-        for p in search_dir(self.dir_audio, extensions=list(driver_map.keys())):
+        def warn_broken(path):
+            msg = f'Skipping {os.path.relpath(path, self.dir_audio)}: it is a symlink whose target does not exist.'
+            self.coordinator.q_log.put(AssignLog(msg, 'WARNING'))
+
+        for p in search_dir(self.dir_audio, extensions=list(driver_map.keys()), on_broken_link=warn_broken):
             a_file = AssignFile(path_audio=p, dir_audio=self.dir_audio, dir_results=self.dir_out)
             assignments.append(a_file)
             # Byte size lets a UI weight files it has no duration for yet
@@ -434,25 +438,6 @@ class Analyzer:
             self.coordinator.q_stream.put(a_file)
         return True
 
-    def _cleanup_finalframe_files(self):
-        # TEMPORARY (added 2026-06-10): buzzdetect used to write '_finalframe'
-        # marker files next to source audio to record true durations. It no
-        # longer does, but past runs littered users' audio folders. Sweep them.
-        # Safe to remove after 2026-07-10.
-        import glob
-        paths = glob.glob(os.path.join(self.dir_audio, '**', '*_finalframe_*'), recursive=True)
-        if not paths:
-            return
-        self.coordinator.q_log.put(AssignLog(
-            message='Removing _finalframe files from audio dir; these are no longer used by buzzdetect',
-            level_str='INFO'
-        ))
-        for p in paths:
-            try:
-                os.remove(p)
-            except OSError:
-                pass
-
     _END_STATUS = {
         'completed': 'Analysis finished normally.',
         'interrupted': 'Analysis was stopped before finishing.',
@@ -494,7 +479,6 @@ class Analyzer:
         # a large or network-mounted audio directory. Say so rather than
         # leaving a host GUI on 'starting'.
         emit_progress('stage', name='scanning')
-        self._cleanup_finalframe_files()
 
         if not self._check_dtype() or not self._check_manifest():
             self.coordinator.q_log.put(AssignLog(message='', level_str='INFO', terminate=True))
