@@ -165,6 +165,10 @@ def main():
                         help='Multiplier applied to the audio before analysis, without changing the source files. 0.5 halves amplitude, 4 quadruples it. Must be > 0.',
                         required=False, default=1.0, type=float)
 
+    parser.add_argument('--include_hidden_dirs',
+                        help="Also search folders whose names start with '.' (hidden folders). Off by default.",
+                        required=False, default=False, type=str2bool)
+
     args = parser.parse_args()
     if not math.isfinite(args.gain) or args.gain <= 0:
         parser.error('--gain must be a number > 0')
@@ -214,6 +218,7 @@ def main():
         benchmark=args.benchmark,
         full_quality_decode=full_quality_decode,
         gain=gain,
+        include_hidden_dirs=args.include_hidden_dirs,
     )
 
     if not completed:

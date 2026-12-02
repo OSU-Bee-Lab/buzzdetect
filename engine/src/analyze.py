@@ -89,6 +89,7 @@ class Analyzer:
             benchmark: bool = False,
             full_quality_decode: bool = False,
             gain: float = 1.0,
+            include_hidden_dirs: bool = False,
             coordinator: Coordinator = None,
     ):
         """Initialize the analyzer with configuration parameters.
@@ -124,6 +125,7 @@ class Analyzer:
         self.benchmark = benchmark
         self.full_quality_decode = full_quality_decode
         self.gain = gain
+        self.include_hidden_dirs = include_hidden_dirs
 
         self.coordinator = coordinator
 
@@ -373,7 +375,8 @@ class Analyzer:
             msg = f'Skipping {os.path.relpath(path, self.dir_audio)}: it is a symlink whose target does not exist.'
             self.coordinator.q_log.put(AssignLog(msg, 'WARNING'))
 
-        for p in search_dir(self.dir_audio, extensions=list(driver_map.keys()), on_broken_link=warn_broken):
+        for p in search_dir(self.dir_audio, extensions=list(driver_map.keys()), on_broken_link=warn_broken,
+                            include_hidden_dirs=self.include_hidden_dirs):
             a_file = AssignFile(path_audio=p, dir_audio=self.dir_audio, dir_results=self.dir_out)
             assignments.append(a_file)
             # Byte size lets a UI weight files it has no duration for yet
@@ -545,6 +548,7 @@ def analyze(
         benchmark: bool = False,
         full_quality_decode: bool = False,
         gain: float = 1.0,
+        include_hidden_dirs: bool = False,
         q_gui: multiprocessing.Queue = None,
         event_stopanalysis: multiprocessing.Event = None,
 ):
@@ -603,6 +607,8 @@ def analyze(
     gain : float, optional
         Multiplier applied to the audio before it reaches the model, by default 1 (unchanged).
         0.5 halves amplitude, 4 quadruples it. Applied on the fly; source files are untouched.
+    include_hidden_dirs : bool, optional
+        Also search folders whose names start with '.', by default False.
     q_gui : multiprocessing.Queue, optional
         Queue for passing log messages to GUI, by default None
     event_stopanalysis : multiprocessing.Event, optional
@@ -649,6 +655,7 @@ def analyze(
         benchmark=benchmark,
         full_quality_decode=full_quality_decode,
         gain=gain,
+        include_hidden_dirs=include_hidden_dirs,
         coordinator=coordinator
     )
 

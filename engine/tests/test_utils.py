@@ -81,6 +81,30 @@ class TestSearchDir(unittest.TestCase):
                 f.write('x')
         self.assertEqual(self.found(['wav']), ['siteA/b.WAV', 'siteA/nested/c.wav', 'top.wav'])
 
+    def test_skips_hidden_folders_by_default(self):
+        os.makedirs(os.path.join(self.root, '.hidden', 'deeper'))
+        for rel in ('.hidden/d.wav', '.hidden/deeper/e.wav'):
+            with open(os.path.join(self.root, rel), 'w') as f:
+                f.write('x')
+        self.assertEqual(self.found(['wav']), ['siteA/b.WAV', 'siteA/nested/c.wav', 'top.wav'])
+        found = sorted(os.path.relpath(p, self.root).replace(os.sep, '/')
+                       for p in search_dir(self.root, ['wav'], include_hidden_dirs=True))
+        self.assertEqual(found, ['.hidden/d.wav', '.hidden/deeper/e.wav',
+                                 'siteA/b.WAV', 'siteA/nested/c.wav', 'top.wav'])
+
+    def test_hidden_files_are_not_skipped(self):
+        with open(os.path.join(self.root, '.dotted.wav'), 'w') as f:
+            f.write('x')
+        self.assertIn('.dotted.wav', self.found(['wav']))
+
+    def test_hidden_root_is_still_walked(self):
+        # Only folders found during the walk are filtered, not the one chosen.
+        root = os.path.join(self.root, '.chosen')
+        os.makedirs(root)
+        with open(os.path.join(root, 'f.wav'), 'w') as f:
+            f.write('x')
+        self.assertEqual([os.path.basename(p) for p in search_dir(root, ['wav'])], ['f.wav'])
+
     def test_missing_directory_yields_nothing(self):
         self.assertEqual(list(search_dir(os.path.join(self.root, 'nope'))), [])
 

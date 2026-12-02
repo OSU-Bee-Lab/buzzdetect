@@ -26,7 +26,7 @@ class Timer:
         return total_formatted
 
 
-def search_dir(dir_in, extensions=None, on_broken_link=None):
+def search_dir(dir_in, extensions=None, on_broken_link=None, include_hidden_dirs=False):
     """Walk dir_in and yield matching paths one at a time (rather than
     collecting a full list first), so a caller processing thousands of files
     across a large/slow-to-stat tree can act on each match as it's found
@@ -43,6 +43,13 @@ def search_dir(dir_in, extensions=None, on_broken_link=None):
     on a drive that can't store macOS metadata (a FAT/exFAT card, some
     network shares) macOS writes '._name.wav' beside 'name.wav' to hold it.
     The name carries the audio's extension, but the file holds no audio.
+
+    Hidden folders (a name starting with '.') are skipped unless
+    include_hidden_dirs is True. On a recorder's card or a shared drive they
+    are usually system folders ('.Trashes', '.Spotlight-V100'), but someone
+    can keep audio in one on purpose. dir_in itself is always walked, hidden
+    or not: the choice to analyze it was explicit. Hidden files are not
+    skipped, except for the '._' files above.
 
     Paths are yielded as walked, never resolved: the link's name, not its
     target's, is what build_ident turns into the result file's name.
@@ -73,6 +80,8 @@ def search_dir(dir_in, extensions=None, on_broken_link=None):
     for root, dirs, files in os.walk(dir_in, followlinks=True):
         keep = []
         for d in sorted(dirs):
+            if d.startswith('.') and not include_hidden_dirs:
+                continue
             key = identity(os.path.join(root, d))
             if key is None or key in seen:
                 continue

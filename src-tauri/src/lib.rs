@@ -1155,6 +1155,8 @@ pub struct AnalysisSettings {
     full_quality_decode: bool,
     #[serde(default = "default_gain")]
     gain: f64,
+    #[serde(default)]
+    include_hidden_dirs: bool,
 }
 
 fn default_gain() -> f64 {
@@ -1207,6 +1209,8 @@ fn engine_args(settings: &AnalysisSettings) -> Vec<String> {
         settings.full_quality_decode.to_string(),
         "--gain".into(),
         settings.gain.to_string(),
+        "--include_hidden_dirs".into(),
+        settings.include_hidden_dirs.to_string(),
         "--classes_out".into(),
     ];
     args.extend(settings.classes_out.iter().cloned());
@@ -1711,6 +1715,7 @@ mod tests {
         assert!(!s.benchmark);
         assert!(!s.full_quality_decode);
         assert_eq!(s.gain, 1.0);
+        assert!(!s.include_hidden_dirs);
         assert!(s.n_streamers.is_none());
         assert!(s.stream_buffer_depth.is_none());
     }
@@ -1731,6 +1736,7 @@ mod tests {
             "benchmark": true,
             "full_quality_decode": true,
             "gain": 0.5,
+            "include_hidden_dirs": true,
             "n_streamers": 3,
             "stream_buffer_depth": 7,
         })));
@@ -1746,6 +1752,7 @@ mod tests {
         assert_eq!(value_after(&args, "--benchmark").as_deref(), Some("true"));
         assert_eq!(value_after(&args, "--full_quality_decode").as_deref(), Some("true"));
         assert_eq!(value_after(&args, "--gain").as_deref(), Some("0.5"));
+        assert_eq!(value_after(&args, "--include_hidden_dirs").as_deref(), Some("true"));
         assert_eq!(value_after(&args, "--n_streamers").as_deref(), Some("3"));
         assert_eq!(value_after(&args, "--stream_buffer_depth").as_deref(), Some("7"));
     }

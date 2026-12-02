@@ -530,6 +530,7 @@
 		if (h.benchmark !== undefined) v.benchmark = h.benchmark;
 		if (h.full_quality_decode !== undefined) v.fullQualityDecode = h.full_quality_decode;
 		if (h.gain !== undefined) v.gain = h.gain;
+		if (h.include_hidden_dirs !== undefined) v.includeHiddenDirs = h.include_hidden_dirs;
 		settings.save();
 		await onModelChange();
 	}
@@ -558,7 +559,8 @@
 			log_progress: s.logProgress,
 			benchmark: s.benchmark,
 			full_quality_decode: s.fullQualityDecode,
-			gain: s.gain
+			gain: s.gain,
+			include_hidden_dirs: s.includeHiddenDirs
 		};
 	}
 
@@ -1157,6 +1159,17 @@ Leave blank for automatic assignment."
 						<option value={lvl}>{lvl}</option>
 					{/each}
 				</select>
+			</label>
+			<label class="checkbox">
+				<input type="checkbox" bind:checked={settings.value.includeHiddenDirs} onchange={() => settings.save()} />
+				Search hidden folders
+				<span
+					class="qmark"
+					data-tooltip="Also look for audio in folders whose names start with a dot.
+These are usually system folders (e.g., .Trashes on a memory card), so they are skipped by default."
+				>
+					?
+				</span>
 			</label>
 			<label class="checkbox">
 				<input type="checkbox" bind:checked={settings.value.logProgress} onchange={() => settings.save()} />

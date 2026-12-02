@@ -28,6 +28,8 @@ export interface Settings {
 	fullQualityDecode: boolean;
 	// Multiplier on the audio before it reaches the model; must be > 0.
 	gain: number;
+	// Also search folders whose names start with '.'.
+	includeHiddenDirs: boolean;
 }
 
 const STORAGE_KEY = 'buzzdetect.settings';
@@ -51,7 +53,8 @@ function defaults(): Settings {
 		logProgress: false,
 		benchmark: false,
 		fullQualityDecode: false,
-		gain: 1
+		gain: 1,
+		includeHiddenDirs: false
 	};
 }
 

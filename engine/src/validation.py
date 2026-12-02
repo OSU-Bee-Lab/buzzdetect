@@ -196,6 +196,13 @@ def validate_full_quality_decode(full_quality_decode: bool):
         value_max=1,
     )
 
+def validate_include_hidden_dirs(include_hidden_dirs: bool):
+    return validate_int(
+        value=include_hidden_dirs,
+        none_ok=False,
+        value_max=1,
+    )
+
 def validate_gain(gain: float):
     try:
         gain = float(gain)
@@ -225,4 +232,5 @@ validate_map = {
     'benchmark': validate_benchmark,
     'full_quality_decode': validate_full_quality_decode,
     'gain': validate_gain,
+    'include_hidden_dirs': validate_include_hidden_dirs,
 }
