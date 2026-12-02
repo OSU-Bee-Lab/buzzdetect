@@ -73,6 +73,14 @@ class TestSearchDir(unittest.TestCase):
     def test_empty_extension_list_matches_nothing(self):
         self.assertEqual(self.found([]), [])
 
+    def test_skips_appledouble_files(self):
+        # macOS writes '._name.wav' beside 'name.wav' on FAT/exFAT drives;
+        # it matches the extension but holds no audio.
+        for rel in ('._top.wav', 'siteA/._b.WAV'):
+            with open(os.path.join(self.root, rel), 'w') as f:
+                f.write('x')
+        self.assertEqual(self.found(['wav']), ['siteA/b.WAV', 'siteA/nested/c.wav', 'top.wav'])
+
     def test_missing_directory_yields_nothing(self):
         self.assertEqual(list(search_dir(os.path.join(self.root, 'nope'))), [])
 

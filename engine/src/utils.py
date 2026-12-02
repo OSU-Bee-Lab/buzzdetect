@@ -39,6 +39,11 @@ def search_dir(dir_in, extensions=None, on_broken_link=None):
     analyze its audio twice. Subdirectories are walked in name order, so
     which of two such paths wins is stable from run to run.
 
+    Files named '._*' are always skipped. They are macOS AppleDouble files:
+    on a drive that can't store macOS metadata (a FAT/exFAT card, some
+    network shares) macOS writes '._name.wav' beside 'name.wav' to hold it.
+    The name carries the audio's extension, but the file holds no audio.
+
     Paths are yielded as walked, never resolved: the link's name, not its
     target's, is what build_ident turns into the result file's name.
 
@@ -76,6 +81,8 @@ def search_dir(dir_in, extensions=None, on_broken_link=None):
         dirs[:] = keep
 
         for file in files:
+            if file.startswith('._'):
+                continue
             path = os.path.join(root, file)
             if patterns is not None and not any(p.search(path.lower()) for p in patterns):
                 continue
