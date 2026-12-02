@@ -169,9 +169,17 @@ def main():
                         help="Also search folders whose names start with '.' (hidden folders). Off by default.",
                         required=False, default=False, type=str2bool)
 
+    parser.add_argument('--priority',
+                        help="CPU priority of the analysis. 'low' (nice 19 / idle on Windows) and 'medium' (nice 10 / below normal) let other programs stay responsive; 'high' is ordinary priority. Default: medium.",
+                        required=False, default='medium', choices=['low', 'medium', 'high'])
+
     args = parser.parse_args()
     if not math.isfinite(args.gain) or args.gain <= 0:
         parser.error('--gain must be a number > 0')
+
+    # Before any worker exists: workers inherit the priority from this process.
+    from src.pipeline.priority import set_priority
+    set_priority(args.priority)
 
     # First sign of life a host GUI gets. Everything before this point is
     # interpreter startup (several seconds for the frozen sidecar, which
