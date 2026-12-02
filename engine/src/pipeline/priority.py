@@ -21,31 +21,17 @@ time, and it does not slow an analysis on an otherwise idle machine.
 import os
 import sys
 
-# The three levels the GUI offers. 'high' is the ordinary priority every
-# program starts with, not a raised one: raising priority above normal needs
-# root on macOS and Linux, and a background analysis should never compete
-# with the user's foreground work anyway.
-#   level    nice (macOS/Linux)   Windows priority class
-#   low      19 (the lowest)      IDLE
-#   medium   10                   BELOW_NORMAL
-#   high     unchanged (0)        unchanged (NORMAL)
-LEVELS = ('low', 'medium', 'high')
-NICE = {'low': 19, 'medium': 10}
+# nice 10 is the usual "background job" value on macOS and Linux, and
+# BELOW_NORMAL is Windows' equivalent. Neither needs privileges to set.
+NICE_TARGET = 10
 IDLE_PRIORITY_CLASS = 0x00000040
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
-WINDOWS_CLASS = {'low': IDLE_PRIORITY_CLASS, 'medium': BELOW_NORMAL_PRIORITY_CLASS}
-# Lowest first, so "is it already at least this low" is a comparison.
-WINDOWS_RANK = [IDLE_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS]
 
 
-def set_priority(level):
-    """Lower this process's CPU priority to `level` ('low', 'medium' or 'high').
-    Never raises it: a process already started at a lower priority (with
-    `nice -n 19`, say) stays there. Returns True on success."""
-    if level not in LEVELS:
-        raise ValueError(f'priority must be one of {LEVELS}, not {level!r}')
-    if level == 'high':
-        return True
+def lower_priority():
+    """Lower this process's CPU priority to nice 10 (BELOW_NORMAL on Windows).
+    A process that already runs lower (started with `nice -n 19`, say) is left
+    alone. Returns True on success."""
     try:
         if sys.platform == 'win32':
             import ctypes
@@ -54,15 +40,13 @@ def set_priority(level):
             kernel32.GetPriorityClass.argtypes = [ctypes.c_void_p]
             kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
             process = kernel32.GetCurrentProcess()
-            target = WINDOWS_CLASS[level]
-            current = kernel32.GetPriorityClass(process)
-            if current in WINDOWS_RANK and WINDOWS_RANK.index(current) <= WINDOWS_RANK.index(target):
+            if kernel32.GetPriorityClass(process) in (BELOW_NORMAL_PRIORITY_CLASS, IDLE_PRIORITY_CLASS):
                 return True
-            return bool(kernel32.SetPriorityClass(process, target))
+            return bool(kernel32.SetPriorityClass(process, BELOW_NORMAL_PRIORITY_CLASS))
 
         current = os.getpriority(os.PRIO_PROCESS, 0)
-        if NICE[level] > current:
-            os.setpriority(os.PRIO_PROCESS, 0, NICE[level])
+        if NICE_TARGET > current:
+            os.setpriority(os.PRIO_PROCESS, 0, NICE_TARGET)
         return True
     except Exception:
         return False
