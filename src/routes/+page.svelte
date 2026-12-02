@@ -10,7 +10,7 @@
 	import { marked } from 'marked';
 	import DOMPurify from 'dompurify';
 	import { run, formatDuration, type TreeDir } from '$lib/progress.svelte';
-	import { settings, LOGLEVELS, type Settings } from '$lib/settings.svelte';
+	import { settings, LOGLEVELS, PRIORITIES, type Settings } from '$lib/settings.svelte';
 	import { queue, isEditable, type QueueItem, type QueueStatus } from '$lib/queue.svelte';
 	import { baseName } from '$lib/paths';
 	import DirRow from '$lib/DirRow.svelte';
@@ -531,6 +531,7 @@
 		if (h.full_quality_decode !== undefined) v.fullQualityDecode = h.full_quality_decode;
 		if (h.gain !== undefined) v.gain = h.gain;
 		if (h.include_hidden_dirs !== undefined) v.includeHiddenDirs = h.include_hidden_dirs;
+		if (h.priority !== undefined) v.priority = h.priority;
 		settings.save();
 		await onModelChange();
 	}
@@ -560,7 +561,8 @@
 			benchmark: s.benchmark,
 			full_quality_decode: s.fullQualityDecode,
 			gain: s.gain,
-			include_hidden_dirs: s.includeHiddenDirs
+			include_hidden_dirs: s.includeHiddenDirs,
+			priority: s.priority
 		};
 	}
 
@@ -1159,6 +1161,41 @@ Leave blank for automatic assignment."
 						<option value={lvl}>{lvl}</option>
 					{/each}
 				</select>
+			</label>
+			<label>
+				<span class="label-text">
+					Priority
+					<span
+						class="qmark"
+						data-tooltip="How much CPU time the analysis takes when other programs want it too.
+Low and Medium keep the computer responsive while an analysis runs; High competes with other programs as an equal.
+On an otherwise idle computer all three run at the same speed. GPU work is not affected."
+					>
+						?
+					</span>
+				</span>
+				<input
+					type="range"
+					min="0"
+					max={PRIORITIES.length - 1}
+					step="1"
+					list="priority-stops"
+					value={PRIORITIES.indexOf(settings.value.priority)}
+					oninput={(e) => {
+						settings.value.priority = PRIORITIES[Number((e.target as HTMLInputElement).value)];
+						settings.save();
+					}}
+				/>
+				<datalist id="priority-stops">
+					{#each PRIORITIES as _, i}
+						<option value={i}></option>
+					{/each}
+				</datalist>
+				<span class="priority-stops">
+					{#each PRIORITIES as p}
+						<span class:current={settings.value.priority === p}>{p[0].toUpperCase() + p.slice(1)}</span>
+					{/each}
+				</span>
 			</label>
 			<label class="checkbox">
 				<input type="checkbox" bind:checked={settings.value.includeHiddenDirs} onchange={() => settings.save()} />
@@ -1815,6 +1852,19 @@ Locked once an output folder has results, since results at different gains aren'
 		display: inline-flex;
 		align-items: center;
 		gap: 0.3rem;
+	}
+
+	/* Low / Medium / High under the priority slider, one per stop. */
+	.priority-stops {
+		display: flex;
+		justify-content: space-between;
+		font-size: 0.75rem;
+		opacity: 0.6;
+	}
+
+	.priority-stops .current {
+		font-weight: 600;
+		opacity: 1;
 	}
 
 	legend.locked {

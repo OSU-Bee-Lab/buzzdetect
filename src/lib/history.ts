@@ -19,6 +19,7 @@ export interface HistorySettings {
 	full_quality_decode?: boolean;
 	gain?: number;
 	include_hidden_dirs?: boolean;
+	priority?: 'low' | 'medium' | 'high';
 }
 
 export interface HistoryEntry {
@@ -84,7 +85,8 @@ export function previewSettings(e: HistoryEntry): [string, string][] {
 		['Save benchmarks to log', s.benchmark ? 'yes' : 'no'],
 		['Full quality decoding', s.full_quality_decode ? 'yes' : 'no'],
 		['Gain', String(s.gain ?? 1)],
-		['Search hidden folders', s.include_hidden_dirs ? 'yes' : 'no']
+		['Search hidden folders', s.include_hidden_dirs ? 'yes' : 'no'],
+		['Priority', s.priority ?? 'medium']
 	);
 	return rows;
 }

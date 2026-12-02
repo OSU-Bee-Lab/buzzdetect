@@ -1157,8 +1157,15 @@ pub struct AnalysisSettings {
     gain: f64,
     #[serde(default)]
     include_hidden_dirs: bool,
+    // CPU priority of the engine: "low", "medium" or "high" (see
+    // engine/src/pipeline/priority.py). The engine's argparse rejects anything else.
+    #[serde(default = "default_priority")]
+    priority: String,
 }
 
+fn default_priority() -> String {
+    "medium".into()
+}
 fn default_gain() -> f64 {
     1.0
 }
@@ -1211,6 +1218,8 @@ fn engine_args(settings: &AnalysisSettings) -> Vec<String> {
         settings.gain.to_string(),
         "--include_hidden_dirs".into(),
         settings.include_hidden_dirs.to_string(),
+        "--priority".into(),
+        settings.priority.clone(),
         "--classes_out".into(),
     ];
     args.extend(settings.classes_out.iter().cloned());
@@ -1716,6 +1725,7 @@ mod tests {
         assert!(!s.full_quality_decode);
         assert_eq!(s.gain, 1.0);
         assert!(!s.include_hidden_dirs);
+        assert_eq!(s.priority, "medium");
         assert!(s.n_streamers.is_none());
         assert!(s.stream_buffer_depth.is_none());
     }
@@ -1737,6 +1747,7 @@ mod tests {
             "full_quality_decode": true,
             "gain": 0.5,
             "include_hidden_dirs": true,
+            "priority": "low",
             "n_streamers": 3,
             "stream_buffer_depth": 7,
         })));
@@ -1753,6 +1764,7 @@ mod tests {
         assert_eq!(value_after(&args, "--full_quality_decode").as_deref(), Some("true"));
         assert_eq!(value_after(&args, "--gain").as_deref(), Some("0.5"));
         assert_eq!(value_after(&args, "--include_hidden_dirs").as_deref(), Some("true"));
+        assert_eq!(value_after(&args, "--priority").as_deref(), Some("low"));
         assert_eq!(value_after(&args, "--n_streamers").as_deref(), Some("3"));
         assert_eq!(value_after(&args, "--stream_buffer_depth").as_deref(), Some("7"));
     }

@@ -6,6 +6,10 @@
 
 export const LOGLEVELS = ['NOTSET', 'DEBUG', 'PROGRESS', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'];
 
+// The engine's CPU priority, lowest first; the Advanced slider's stops.
+export const PRIORITIES = ['low', 'medium', 'high'] as const;
+export type Priority = (typeof PRIORITIES)[number];
+
 export interface Settings {
 	modelname: string;
 	dirAudio: string;
@@ -30,6 +34,8 @@ export interface Settings {
 	gain: number;
 	// Also search folders whose names start with '.'.
 	includeHiddenDirs: boolean;
+	// CPU priority of the analysis; 'high' is ordinary priority, not a raised one.
+	priority: Priority;
 }
 
 const STORAGE_KEY = 'buzzdetect.settings';
@@ -54,7 +60,8 @@ function defaults(): Settings {
 		benchmark: false,
 		fullQualityDecode: false,
 		gain: 1,
-		includeHiddenDirs: false
+		includeHiddenDirs: false,
+		priority: 'medium'
 	};
 }
 
