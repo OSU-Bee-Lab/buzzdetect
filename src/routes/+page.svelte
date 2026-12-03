@@ -12,7 +12,7 @@
 	import { run, formatDuration, type TreeDir } from '$lib/progress.svelte';
 	import { settings, LOGLEVELS, type Settings } from '$lib/settings.svelte';
 	import { queue, isEditable, type QueueItem, type QueueStatus } from '$lib/queue.svelte';
-	import { baseName } from '$lib/paths';
+	import { baseName, outputIsCsv, outputProblem, parentDir, type PathKind } from '$lib/paths';
 	import DirRow from '$lib/DirRow.svelte';
 	import FileRows from '$lib/FileRows.svelte';
 	import ProgressBar from '$lib/ProgressBar.svelte';
@@ -52,6 +52,10 @@
 	let manifest = $state<Manifest | null>(null);
 	// Assumed true until checked, so a valid folder doesn't flash the warning.
 	let dirOutExists = $state(true);
+	// What the audio and output fields name on disk. The audio field takes a
+	// folder or a single file; the output a folder, or a .csv for a single file.
+	let audioKind = $state<PathKind>('dir');
+	let outKind = $state<PathKind>('dir');
 	// The settings the last launch was given, to tell whether a stopped run can
 	// be restarted as it was.
 	let startedKey = $state<string | null>(null);
@@ -73,6 +77,8 @@
 			manifest.modelname !== settings.value.modelname
 	);
 	const manifestLocked = $derived(manifest !== null && !modelMismatch);
+	const outCsv = $derived(outputIsCsv(settings.value.dirOut, outKind));
+	const outError = $derived(outputProblem(audioKind, settings.value.dirOut, outKind));
 
 	function startResize(e: PointerEvent) {
 		resizing = true;
@@ -319,11 +325,16 @@
 			manifest = null;
 			return;
 		}
-		dirOutExists = await invoke<boolean>('dir_exists', { path: settings.value.dirOut }).catch(
-			() => true
+		outKind = await invoke<PathKind>('path_kind', { path: settings.value.dirOut }).catch(
+			() => 'dir' as const
 		);
+		// A .csv output keeps its manifest in the folder that holds it.
+		const dirManifest = outputIsCsv(settings.value.dirOut, outKind)
+			? parentDir(settings.value.dirOut)
+			: settings.value.dirOut;
+		dirOutExists = await invoke<boolean>('dir_exists', { path: dirManifest }).catch(() => true);
 		try {
-			manifest = await invoke<Manifest | null>('read_manifest', { dirOut: settings.value.dirOut });
+			manifest = await invoke<Manifest | null>('read_manifest', { dirOut: dirManifest });
 		} catch {
 			manifest = null;
 		}
@@ -479,6 +490,42 @@
 		}
 	}
 
+	// The common formats the engine reads (soundfile's, plus its own drivers in
+	// engine/src/stream/drivers/). Only the picker's filter: a typed path to
+	// any other format still goes to the engine, which decides.
+	const AUDIO_EXTENSIONS = ['wav', 'mp3', 'flac', 'ogg', 'aiff', 'caf', 'rf64', 'w64', 'm4a', 'mp4', 'mts', 'wma'];
+
+	// One file instead of a folder: the engine then analyzes just it.
+	async function browseFileAudio() {
+		const file = await open({
+			directory: false,
+			multiple: false,
+			defaultPath: settings.value.dirAudio || undefined,
+			filters: [
+				{ name: 'Audio', extensions: AUDIO_EXTENSIONS },
+				{ name: 'All files', extensions: ['*'] }
+			]
+		});
+		if (typeof file === 'string') {
+			settings.value.dirAudio = file;
+			settings.save();
+		}
+	}
+
+	// Re-checked whenever the audio field changes, however it changed.
+	$effect(() => {
+		const path = settings.value.dirAudio;
+		if (!path) {
+			audioKind = 'dir';
+			return;
+		}
+		invoke<PathKind>('path_kind', { path })
+			.then((k) => {
+				if (settings.value.dirAudio === path) audioKind = k;
+			})
+			.catch(() => {});
+	});
+
 	async function browseDirOut() {
 		const dir = await open({ directory: true, defaultPath: settings.value.dirOut || undefined });
 		if (typeof dir === 'string') {
@@ -616,6 +663,7 @@
 	const gainValid = $derived(Number.isFinite(settings.value.gain) && settings.value.gain > 0);
 	const draftValid = $derived(
 		!!settings.value.dirAudio &&
+			!outError &&
 			!!settings.value.modelname &&
 			settings.value.classesOut.length > 0 &&
 			gainValid &&
@@ -938,7 +986,7 @@
 			</label>
 			<fieldset class="settings-fields" disabled={panelLocked}>
 		<label class:field-error={!settings.value.dirAudio}>
-			<span class="label-text">Audio directory <span class="qmark" data-tooltip="Input folder containing audio files to analyze.">?</span></span>
+			<span class="label-text">Audio directory or file <span class="qmark" data-tooltip="Input folder containing audio files to analyze, or a single audio file.">?</span></span>
 			<span class="path-row">
 				<PathField
 					bind:value={settings.value.dirAudio}
@@ -946,10 +994,14 @@
 					placeholder="/path/to/audio_in"
 				/>
 				<button type="button" onclick={browseDirAudio}>Browse…</button>
+				<button type="button" onclick={browseFileAudio}>File…</button>
 			</span>
+			{#if settings.value.dirAudio && audioKind === 'file'}
+				<span class="found-hint">Single file: only this file will be analyzed.</span>
+			{/if}
 		</label>
-		<label class:field-error={modelMismatch || !settings.value.dirOut}>
-			<span class="label-text">Output directory <span class="qmark" data-tooltip="Output folder for analysis results.">?</span></span>
+		<label class:field-error={modelMismatch || !settings.value.dirOut || !!outError}>
+			<span class="label-text">Output directory <span class="qmark" data-tooltip="Output folder for analysis results. For a single audio file, this can also be a .csv file to write the results to; given a folder, they go to <folder>/<file name>_buzzdetect.csv.">?</span></span>
 			<span class="path-row">
 				<PathField bind:value={settings.value.dirOut} oninput={onDirOutInput} />
 				<button type="button" onclick={browseDirOut}>Browse…</button>
@@ -966,8 +1018,10 @@
 					</svg>
 				</button>
 			</span>
-			{#if settings.value.dirOut && !dirOutExists}
-				<span class="found-hint">Output directory does not exist yet. It will be created upon analysis.</span>
+			{#if outError}
+				<span class="error">{outError}</span>
+			{:else if settings.value.dirOut && !dirOutExists}
+				<span class="found-hint">{outCsv ? 'The folder for this file' : 'Output directory'} does not exist yet. It will be created upon analysis.</span>
 			{:else if manifest && !modelMismatch}
 				<span class="found-hint">Previous settings found in output folder</span>
 			{/if}

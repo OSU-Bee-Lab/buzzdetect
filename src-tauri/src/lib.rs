@@ -1060,6 +1060,21 @@ async fn dir_exists(path: String) -> bool {
     std::path::Path::new(&path).is_dir()
 }
 
+/// What is at a path: "dir", "file" or "missing". The audio field takes either
+/// a folder or one file, and the output a folder or a .csv, so the form has to
+/// know which it was given (src/lib/paths.ts outputProblem).
+#[tauri::command]
+async fn path_kind(path: String) -> &'static str {
+    let p = std::path::Path::new(&path);
+    if p.is_dir() {
+        "dir"
+    } else if p.exists() {
+        "file"
+    } else {
+        "missing"
+    }
+}
+
 #[tauri::command]
 fn clear_history(app: AppHandle) {
     if let Some(path) = history_path(&app) {
@@ -1669,6 +1684,7 @@ pub fn run() {
             record_run_result,
             open_history,
             dir_exists,
+            path_kind,
             updater::check_for_update,
             updater::install_update,
             updater::can_install_update
