@@ -18,7 +18,7 @@ from src.pipeline.coordination import Coordinator, ExitSignal
 from src.pipeline.manifest import build_manifest, check_or_write_manifest
 from src.pipeline.interrupt import install as install_stop
 from src.pipeline.progress_json import emit_progress
-from src.utils import search_dir
+from src.utils import get_ext, search_dir
 
 def _file_size(path):
     try:
@@ -90,6 +90,7 @@ class Analyzer:
             full_quality_decode: bool = False,
             gain: float = 1.0,
             include_hidden_dirs: bool = False,
+            only: list = None,
             coordinator: Coordinator = None,
     ):
         """Initialize the analyzer with configuration parameters.
@@ -126,6 +127,7 @@ class Analyzer:
         self.full_quality_decode = full_quality_decode
         self.gain = gain
         self.include_hidden_dirs = include_hidden_dirs
+        self.only = only
 
         self.coordinator = coordinator
 
@@ -364,6 +366,28 @@ class Analyzer:
             )
         return ok
 
+    def _only_paths(self):
+        """The files named by `only`, in place of walking dir_audio.
+
+        Each is joined onto dir_audio exactly as the walk would have built it,
+        so build_ident -- which strips dir_audio literally -- gives the same
+        ident, and the result lands where a whole-folder run would put it. A
+        name that is outside dir_audio, missing, or not a format we read is
+        reported and left out; what remains is handled like any walked file.
+        """
+        for name in self.only:
+            rel = os.path.relpath(os.path.join(self.dir_audio, name), self.dir_audio)
+            if rel == os.curdir or rel == os.pardir or rel.startswith(os.pardir + os.sep):
+                msg = f'Skipping {name}: it is not inside the audio folder {self.dir_audio}.'
+            elif get_ext(rel) not in driver_map:
+                msg = f'Skipping {rel}: not a supported audio format.'
+            elif not os.path.isfile(os.path.join(self.dir_audio, rel)):
+                msg = f'Skipping {rel}: no such file in {self.dir_audio}.'
+            else:
+                yield os.path.join(self.dir_audio, rel)
+                continue
+            self.coordinator.q_log.put(AssignLog(msg, 'WARNING'))
+
     def queue_assignments(self):
         assignments = []
         # search_dir is a generator: each match is reported as soon as it's
@@ -375,8 +399,13 @@ class Analyzer:
             msg = f'Skipping {os.path.relpath(path, self.dir_audio)}: it is a symlink whose target does not exist.'
             self.coordinator.q_log.put(AssignLog(msg, 'WARNING'))
 
-        for p in search_dir(self.dir_audio, extensions=list(driver_map.keys()), on_broken_link=warn_broken,
-                            include_hidden_dirs=self.include_hidden_dirs):
+        if self.only is None:
+            paths = search_dir(self.dir_audio, extensions=list(driver_map.keys()), on_broken_link=warn_broken,
+                               include_hidden_dirs=self.include_hidden_dirs)
+        else:
+            paths = self._only_paths()
+
+        for p in paths:
             a_file = AssignFile(path_audio=p, dir_audio=self.dir_audio, dir_results=self.dir_out)
             assignments.append(a_file)
             # Byte size lets a UI weight files it has no duration for yet
@@ -549,6 +578,7 @@ def analyze(
         full_quality_decode: bool = False,
         gain: float = 1.0,
         include_hidden_dirs: bool = False,
+        only: list = None,
         q_gui: multiprocessing.Queue = None,
         event_stopanalysis: multiprocessing.Event = None,
 ):
@@ -609,6 +639,10 @@ def analyze(
         0.5 halves amplitude, 4 quadruples it. Applied on the fly; source files are untouched.
     include_hidden_dirs : bool, optional
         Also search folders whose names start with '.', by default False.
+    only : list of str, optional
+        Analyze just these files instead of every file in dir_audio, by default None.
+        Paths are relative to dir_audio (or absolute, inside it), so results are named
+        and placed exactly as a whole-folder run would name and place them.
     q_gui : multiprocessing.Queue, optional
         Queue for passing log messages to GUI, by default None
     event_stopanalysis : multiprocessing.Event, optional
@@ -656,6 +690,7 @@ def analyze(
         full_quality_decode=full_quality_decode,
         gain=gain,
         include_hidden_dirs=include_hidden_dirs,
+        only=only,
         coordinator=coordinator
     )
 

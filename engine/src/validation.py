@@ -203,6 +203,15 @@ def validate_include_hidden_dirs(include_hidden_dirs: bool):
         value_max=1,
     )
 
+def validate_only(only: list):
+    if only is None:
+        return ArgValid(True, None)
+    if isinstance(only, str) or not isinstance(only, (list, tuple)) or not only:
+        return ArgValid(False, "must be a non-empty list of paths")
+    if not all(isinstance(p, str) and p for p in only):
+        return ArgValid(False, "must be a list of paths")
+    return ArgValid(True, None)
+
 def validate_gain(gain: float):
     try:
         gain = float(gain)
@@ -233,4 +242,5 @@ validate_map = {
     'full_quality_decode': validate_full_quality_decode,
     'gain': validate_gain,
     'include_hidden_dirs': validate_include_hidden_dirs,
+    'only': validate_only,
 }

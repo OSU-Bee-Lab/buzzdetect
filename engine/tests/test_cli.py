@@ -205,6 +205,43 @@ class TestSkipping(EngineTestCase):
         self.assertIn('name_conflict', [e['reason'] for e in run.of('file_skip')])
 
 
+class TestOnly(EngineTestCase):
+    def setUp(self):
+        super().setUp()
+        self.add_wav('siteA/rec.wav', seconds=3)
+        self.add_wav('siteB/other.wav', seconds=3, seed=1)
+
+    def test_it_analyzes_just_the_named_file_where_a_folder_run_would_put_it(self):
+        run = self.analyze('--only', 'siteA/rec.wav')
+        self.assertTrue(os.path.exists(self.results('siteA/rec')))
+        self.assertFalse(os.path.exists(self.results('siteB/other')))
+        self.assertEqual([p for e in run.of('manifest') for p in e['paths']], ['siteA/rec.wav'])
+        self.assertTrue(os.path.exists(os.path.join(self.dir_out, FNAME_MANIFEST)))
+
+    def test_an_absolute_path_inside_the_folder_names_the_same_file(self):
+        self.analyze('--only', os.path.join(self.dir_audio, 'siteA', 'rec.wav'))
+        self.assertTrue(os.path.exists(self.results('siteA/rec')))
+        self.assertFalse(os.path.exists(self.results('siteB/other')))
+
+    def test_an_already_analyzed_file_is_skipped(self):
+        self.analyze('--only', 'siteA/rec.wav')
+        again = self.analyze('--only', 'siteA/rec.wav')
+        self.assertEqual([e['reason'] for e in again.of('file_skip')], ['already_analyzed'])
+        self.assertEqual(again.of('chunk_done'), [])
+
+    def test_names_it_cannot_use_are_reported_and_nothing_else_is_analyzed(self):
+        outside = os.path.join(self.tmp.name, 'elsewhere.wav')
+        shutil.copyfile(os.path.join(self.dir_audio, 'siteA', 'rec.wav'), outside)
+        run = self.analyze('--only', 'siteA/missing.wav', '../elsewhere.wav', outside, 'siteA/notes.txt')
+        self.assertEqual(run.of('chunk_done'), [])
+        self.assertFalse(os.path.exists(self.results('siteA/rec')))
+        self.assertFalse(os.path.exists(self.results('siteB/other')))
+        said = run.stdout + run.stderr
+        self.assertIn('no such file', said)
+        self.assertEqual(said.count('not inside the audio folder'), 2)
+        self.assertIn('not a supported audio format', said)
+
+
 class TestResuming(EngineTestCase):
     def test_a_part_analyzed_file_is_finished_without_redoing_the_start(self):
         self.add_wav('siteA/rec.wav', seconds=20)

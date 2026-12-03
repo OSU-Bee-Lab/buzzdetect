@@ -169,6 +169,10 @@ def main():
                         help="Also search folders whose names start with '.' (hidden folders). Off by default.",
                         required=False, default=False, type=str2bool)
 
+    parser.add_argument('--only',
+                        help='Analyze just these files instead of every file in --dir_audio. Paths are relative to --dir_audio (or absolute, inside it), so results are named and placed as a whole-folder run would place them.',
+                        required=False, default=None, type=str, nargs='+')
+
     parser.add_argument('--low_priority',
                         help='Run at a lower CPU priority (nice 10 on macOS/Linux, below normal on Windows), so other programs stay responsive while an analysis runs. Off by default.',
                         required=False, default=False, type=str2bool)
@@ -228,6 +232,7 @@ def main():
         full_quality_decode=full_quality_decode,
         gain=gain,
         include_hidden_dirs=args.include_hidden_dirs,
+        only=args.only,
     )
 
     if not completed:
