@@ -17,18 +17,27 @@ class AssignFile:
     track: AudioDriver | None = None
     duration_audio: float | None = None
     chunklist: list[tuple[float, float]] | None = None
+    # A result file chosen by name (single-file mode with a .csv output), in
+    # place of the one named from the ident. The partial sits beside it.
+    path_results: str | None = None
 
     def __post_init__(self):
         self.ident = build_ident(self.path_audio, self.dir_audio, tag=None)
 
-        self.path_results_base = self.dir_results + '/' + self.ident
+        if self.path_results is None:
+            self.path_results_base = self.dir_results + '/' + self.ident
+            self.path_results_complete = self.path_results_base + cfg.SUFFIX_RESULT_COMPLETE
+        else:
+            self.path_results_base = os.path.splitext(self.path_results)[0]
+            self.path_results_complete = self.path_results
         self.path_results_partial = self.path_results_base + cfg.SUFFIX_RESULT_PARTIAL
-        self.path_results_complete = self.path_results_base + cfg.SUFFIX_RESULT_COMPLETE
 
         self.extension_audio = os.path.splitext(self.path_audio)[1]
 
         self.shortpath_audio = self.ident + self.extension_audio
-        self.shortpath_results_complete = self.ident + cfg.SUFFIX_RESULT_COMPLETE
+        self.shortpath_results_complete = (self.ident + cfg.SUFFIX_RESULT_COMPLETE
+                                           if self.path_results is None
+                                           else os.path.basename(self.path_results))
 
 @dataclass
 class AssignChunk:

@@ -212,6 +212,13 @@ def validate_only(only: list):
         return ArgValid(False, "must be a list of paths")
     return ArgValid(True, None)
 
+def validate_results_csv(results_csv: str):
+    if results_csv is None:
+        return ArgValid(True, None)
+    if not isinstance(results_csv, str) or not results_csv.lower().endswith('.csv'):
+        return ArgValid(False, "must be a path ending in .csv")
+    return ArgValid(True, None)
+
 def validate_gain(gain: float):
     try:
         gain = float(gain)
@@ -243,4 +250,5 @@ validate_map = {
     'gain': validate_gain,
     'include_hidden_dirs': validate_include_hidden_dirs,
     'only': validate_only,
+    'results_csv': validate_results_csv,
 }

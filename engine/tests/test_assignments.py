@@ -26,6 +26,13 @@ class TestAssignFile(unittest.TestCase):
         self.assertEqual(a.path_results_complete, '/out/siteA/rec' + cfg.SUFFIX_RESULT_COMPLETE)
         self.assertEqual(a.path_results_partial, '/out/siteA/rec' + cfg.SUFFIX_RESULT_PARTIAL)
 
+    def test_a_named_result_file_replaces_the_ident_name_with_its_partial_beside_it(self):
+        a = AssignFile(path_audio='/audio/rec.wav', dir_audio='/audio', dir_results='/out',
+                       path_results='/out/mine.csv')
+        self.assertEqual(a.path_results_complete, '/out/mine.csv')
+        self.assertEqual(a.path_results_partial, '/out/mine' + cfg.SUFFIX_RESULT_PARTIAL)
+        self.assertEqual(a.shortpath_results_complete, 'mine.csv')
+
     def test_partial_and_complete_are_different_files(self):
         a = assign()
         self.assertNotEqual(a.path_results_partial, a.path_results_complete)

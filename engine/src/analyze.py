@@ -18,6 +18,7 @@ from src.pipeline.coordination import Coordinator, ExitSignal
 from src.pipeline.manifest import build_manifest, check_or_write_manifest
 from src.pipeline.interrupt import install as install_stop
 from src.pipeline.progress_json import emit_progress
+from src.pipeline.single_file import resolve_run_paths
 from src.utils import get_ext, search_dir
 
 def _file_size(path):
@@ -91,6 +92,7 @@ class Analyzer:
             gain: float = 1.0,
             include_hidden_dirs: bool = False,
             only: list = None,
+            results_csv: str = None,
             coordinator: Coordinator = None,
     ):
         """Initialize the analyzer with configuration parameters.
@@ -128,6 +130,9 @@ class Analyzer:
         self.gain = gain
         self.include_hidden_dirs = include_hidden_dirs
         self.only = only
+        self.results_csv = results_csv
+        if results_csv is not None and (only is None or len(only) != 1):
+            raise ValueError('results_csv names the result of one file, so only must name exactly one')
 
         self.coordinator = coordinator
 
@@ -406,7 +411,8 @@ class Analyzer:
             paths = self._only_paths()
 
         for p in paths:
-            a_file = AssignFile(path_audio=p, dir_audio=self.dir_audio, dir_results=self.dir_out)
+            a_file = AssignFile(path_audio=p, dir_audio=self.dir_audio, dir_results=self.dir_out,
+                                path_results=self.results_csv)
             assignments.append(a_file)
             # Byte size lets a UI weight files it has no duration for yet
             # (still queued, or skipped without ever being opened). One stat
@@ -579,6 +585,7 @@ def analyze(
         gain: float = 1.0,
         include_hidden_dirs: bool = False,
         only: list = None,
+        results_csv: str = None,
         q_gui: multiprocessing.Queue = None,
         event_stopanalysis: multiprocessing.Event = None,
 ):
@@ -617,9 +624,12 @@ def analyze(
         each streamer will hold 1 chunk while waiting to enqueue.
     dir_audio : str, optional
         Directory containing audio files to analyze, by default DIR_AUDIO (see config.py)
+        May instead be a single audio file (see src/pipeline/single_file.py).
     dir_out : str, optional
         Output directory for analysis results, by default None
         If None, creates 'output' subdirectory in model directory
+        With a single audio file as input this may also be a .csv path, which is
+        then the result file.
     verbosity_print : str, optional
         Level of verbosity for print statements to console (INFO, DEBUG, WARNING, ERROR), by default 'PROGRESS')
     verbosity_log : str, optional
@@ -643,6 +653,9 @@ def analyze(
         Analyze just these files instead of every file in dir_audio, by default None.
         Paths are relative to dir_audio (or absolute, inside it), so results are named
         and placed exactly as a whole-folder run would name and place them.
+    results_csv : str, optional
+        The result file for a one-file run (only names one file), in place of the
+        name built from its ident. Usually set by resolving a .csv dir_out.
     q_gui : multiprocessing.Queue, optional
         Queue for passing log messages to GUI, by default None
     event_stopanalysis : multiprocessing.Event, optional
@@ -665,6 +678,8 @@ def analyze(
     analyzed audio chunk.
     """
 
+    paths = resolve_run_paths(dir_audio, dir_out, only, results_csv)
+
     coordinator = Coordinator(
         analyzers_cpu=analyzers_cpu,
         analyzers_gpu=analyzers_gpu,
@@ -681,8 +696,8 @@ def analyze(
         precision=precision,
         framehop_prop=framehop_prop,
         chunklength=chunklength,
-        dir_audio=dir_audio,
-        dir_out=dir_out,
+        dir_audio=paths.dir_audio,
+        dir_out=paths.dir_out,
         verbosity_print=verbosity_print,
         verbosity_log=verbosity_log,
         log_progress=log_progress,
@@ -690,7 +705,8 @@ def analyze(
         full_quality_decode=full_quality_decode,
         gain=gain,
         include_hidden_dirs=include_hidden_dirs,
-        only=only,
+        only=paths.only,
+        results_csv=paths.results_csv,
         coordinator=coordinator
     )
 

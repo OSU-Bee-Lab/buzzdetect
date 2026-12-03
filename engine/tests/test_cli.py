@@ -242,6 +242,68 @@ class TestOnly(EngineTestCase):
         self.assertIn('not a supported audio format', said)
 
 
+class TestSingleFile(EngineTestCase):
+    """An audio file where the folder goes: the run is that one file."""
+
+    def setUp(self):
+        super().setUp()
+        self.path = self.add_wav('siteA/rec.wav', seconds=3)
+        self.add_wav('siteA/other.wav', seconds=3, seed=1)
+
+    def run_file(self, out, **kw):
+        argv = [sys.executable, 'buzzdetect_cli.py', '--modelname', MODEL,
+                '--dir_audio', self.path, '--dir_out', out,
+                '--chunklength', '5', '--analyzers_cpu', '1']
+        completed = subprocess.run(argv, cwd=ctx.DIR_ENGINE, input='', capture_output=True,
+                                   text=True, timeout=300)
+        return Run(completed)
+
+    def test_into_a_folder_it_writes_name_buzzdetect_csv_and_nothing_else(self):
+        run = self.run_file(self.dir_out)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue(os.path.exists(os.path.join(self.dir_out, 'rec' + cfg.SUFFIX_RESULT_COMPLETE)))
+        self.assertFalse(os.path.exists(os.path.join(self.dir_out, 'other' + cfg.SUFFIX_RESULT_COMPLETE)))
+        self.assertTrue(os.path.exists(os.path.join(self.dir_out, FNAME_MANIFEST)))
+
+    def test_into_a_csv_it_writes_that_file_with_the_manifest_beside_it(self):
+        out = os.path.join(self.dir_out, 'mine.csv')
+        run = self.run_file(out)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        df = pd.read_csv(out)
+        self.assertEqual(df['start'].iloc[0], 0)
+        self.assertTrue(os.path.exists(os.path.join(self.dir_out, FNAME_MANIFEST)))
+        self.assertFalse(any(f.endswith(cfg.SUFFIX_RESULT_PARTIAL) for f in os.listdir(self.dir_out)))
+        self.assertFalse(os.path.exists(os.path.join(self.dir_out, 'rec' + cfg.SUFFIX_RESULT_COMPLETE)))
+
+    def test_a_finished_csv_is_not_analyzed_again(self):
+        out = os.path.join(self.dir_out, 'mine.csv')
+        self.run_file(out)
+        again = self.run_file(out)
+        self.assertEqual(again.of('chunk_done'), [])
+
+    def test_an_output_file_that_is_not_a_csv_is_refused(self):
+        os.makedirs(self.dir_out)
+        out = os.path.join(self.dir_out, 'notes.txt')
+        with open(out, 'w') as f:
+            f.write('x')
+        run = self.run_file(out)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('Output must either be a directory or a .csv file', run.stderr)
+        self.assertEqual([e['message'] for e in run.of('error')],
+                         ['Output must either be a directory or a .csv file'])
+
+    def test_a_csv_output_for_a_folder_is_refused(self):
+        run = self.analyze_raw(os.path.join(self.dir_out, 'mine.csv'))
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('needs a single audio file', run.stderr)
+
+    def analyze_raw(self, out):
+        argv = [sys.executable, 'buzzdetect_cli.py', '--modelname', MODEL,
+                '--dir_audio', self.dir_audio, '--dir_out', out, '--analyzers_cpu', '1']
+        return Run(subprocess.run(argv, cwd=ctx.DIR_ENGINE, input='', capture_output=True,
+                                  text=True, timeout=300))
+
+
 class TestResuming(EngineTestCase):
     def test_a_part_analyzed_file_is_finished_without_redoing_the_start(self):
         self.add_wav('siteA/rec.wav', seconds=20)

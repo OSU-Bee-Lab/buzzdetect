@@ -131,11 +131,11 @@ def main():
 
     # Directory parameters
     parser.add_argument('--dir_audio',
-                        help='Directory containing audio files to analyze',
+                        help='Directory containing audio files to analyze, or a single audio file. Given a file, --dir_out may be a directory (the result is <dir_out>/<name>_buzzdetect.csv) or a .csv file to write the result to.',
                         required=False, default='./audio_in', type=str)
 
     parser.add_argument('--dir_out',
-                        help='Output directory for analysis results. If unspecified, creates "output" subdirectory in model directory',
+                        help='Output directory for analysis results, or a .csv file when --dir_audio is a single audio file. If unspecified, creates "output" subdirectory in model directory',
                         required=False, default=None, type=str)
 
     # Logging parameters
@@ -195,6 +195,16 @@ def main():
     emit_progress('stage', name='starting')
 
     from src.analyze import analyze
+    from src.pipeline.single_file import resolve_run_paths
+
+    # A single audio file in, maybe a .csv out: resolved here, before the
+    # manifest check, which has to look in the folder the run will write to.
+    try:
+        paths = resolve_run_paths(args.dir_audio, args.dir_out, args.only)
+    except ValueError as e:
+        print(f'ERROR: {e}', file=sys.stderr, flush=True)
+        emit_progress('error', message=str(e))
+        sys.exit(2)
 
     # Handle classes_out: argparse with nargs='*' yields a list; collapse the "all" sentinel.
     classes_out = args.classes_out
@@ -205,7 +215,7 @@ def main():
 
     modelname, classes_out, precision, framehop_prop, full_quality_decode, gain = reconcile_with_manifest(
         modelname=args.modelname,
-        dir_out=args.dir_out,
+        dir_out=paths.dir_out,
         classes_out=classes_out,
         precision=args.precision,
         framehop_prop=args.framehop_prop,
@@ -223,8 +233,8 @@ def main():
         analyzers_gpu=args.analyzers_gpu,
         n_streamers=args.n_streamers,
         stream_buffer_depth=args.stream_buffer_depth,
-        dir_audio=args.dir_audio,
-        dir_out=args.dir_out,
+        dir_audio=paths.dir_audio,
+        dir_out=paths.dir_out,
         verbosity_print=args.verbosity_print,
         verbosity_log=args.verbosity_log,
         log_progress=args.log_progress,
@@ -232,7 +242,8 @@ def main():
         full_quality_decode=full_quality_decode,
         gain=gain,
         include_hidden_dirs=args.include_hidden_dirs,
-        only=args.only,
+        only=paths.only,
+        results_csv=paths.results_csv,
     )
 
     if not completed:
