@@ -173,6 +173,10 @@ def main():
                         help='Analyze just these files instead of every file in --dir_audio. Paths are relative to --dir_audio (or absolute, inside it), so results are named and placed as a whole-folder run would place them.',
                         required=False, default=None, type=str, nargs='+')
 
+    parser.add_argument('--write_manifest',
+                        help='Check and write buzzdetect_manifest.json in the output folder. Off, only results (and the log) are written, and nothing locks the folder to one set of settings. On by default.',
+                        required=False, default=True, type=str2bool)
+
     parser.add_argument('--low_priority',
                         help='Run at a lower CPU priority (nice 10 on macOS/Linux, below normal on Windows), so other programs stay responsive while an analysis runs. Off by default.',
                         required=False, default=False, type=str2bool)
@@ -213,15 +217,20 @@ def main():
     elif isinstance(classes_out, str) and classes_out == 'all':
         classes_out = 'all'
 
-    modelname, classes_out, precision, framehop_prop, full_quality_decode, gain = reconcile_with_manifest(
-        modelname=args.modelname,
-        dir_out=paths.dir_out,
-        classes_out=classes_out,
-        precision=args.precision,
-        framehop_prop=args.framehop_prop,
-        full_quality_decode=args.full_quality_decode,
-        gain=args.gain,
-    )
+    # Without a manifest there is nothing to reconcile with: the settings stand.
+    settings = (args.modelname, classes_out, args.precision, args.framehop_prop,
+                args.full_quality_decode, args.gain)
+    if args.write_manifest:
+        settings = reconcile_with_manifest(
+            modelname=args.modelname,
+            dir_out=paths.dir_out,
+            classes_out=classes_out,
+            precision=args.precision,
+            framehop_prop=args.framehop_prop,
+            full_quality_decode=args.full_quality_decode,
+            gain=args.gain,
+        )
+    modelname, classes_out, precision, framehop_prop, full_quality_decode, gain = settings
 
     completed = analyze(
         modelname=modelname,
@@ -244,6 +253,7 @@ def main():
         include_hidden_dirs=args.include_hidden_dirs,
         only=paths.only,
         results_csv=paths.results_csv,
+        write_manifest=args.write_manifest,
     )
 
     if not completed:

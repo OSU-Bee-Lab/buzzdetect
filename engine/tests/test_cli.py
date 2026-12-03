@@ -250,10 +250,10 @@ class TestSingleFile(EngineTestCase):
         self.path = self.add_wav('siteA/rec.wav', seconds=3)
         self.add_wav('siteA/other.wav', seconds=3, seed=1)
 
-    def run_file(self, out, **kw):
+    def run_file(self, out, *extra):
         argv = [sys.executable, 'buzzdetect_cli.py', '--modelname', MODEL,
                 '--dir_audio', self.path, '--dir_out', out,
-                '--chunklength', '5', '--analyzers_cpu', '1']
+                '--chunklength', '5', '--analyzers_cpu', '1', *extra]
         completed = subprocess.run(argv, cwd=ctx.DIR_ENGINE, input='', capture_output=True,
                                    text=True, timeout=300)
         return Run(completed)
@@ -291,6 +291,20 @@ class TestSingleFile(EngineTestCase):
         self.assertIn('Output must either be a directory or a .csv file', run.stderr)
         self.assertEqual([e['message'] for e in run.of('error')],
                          ['Output must either be a directory or a .csv file'])
+
+    def test_without_a_manifest_it_writes_results_alone_and_ignores_one_there(self):
+        run = self.run_file(self.dir_out, '--write_manifest', 'false')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue(os.path.exists(os.path.join(self.dir_out, 'rec' + cfg.SUFFIX_RESULT_COMPLETE)))
+        self.assertFalse(os.path.exists(os.path.join(self.dir_out, FNAME_MANIFEST)))
+        # A manifest from other settings neither blocks the run nor is touched.
+        with open(os.path.join(self.dir_out, FNAME_MANIFEST), 'w') as f:
+            json.dump({'modelname': 'other', 'output_mode': 'activations', 'classes_out': ['x']}, f)
+        os.remove(os.path.join(self.dir_out, 'rec' + cfg.SUFFIX_RESULT_COMPLETE))
+        again = self.run_file(self.dir_out, '--write_manifest', 'false')
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertTrue(os.path.exists(os.path.join(self.dir_out, 'rec' + cfg.SUFFIX_RESULT_COMPLETE)))
+        self.assertEqual(read_manifest(self.dir_out)['modelname'], 'other')
 
     def test_a_csv_output_for_a_folder_is_refused(self):
         run = self.analyze_raw(os.path.join(self.dir_out, 'mine.csv'))
