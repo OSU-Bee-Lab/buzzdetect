@@ -399,6 +399,260 @@ def test_helper_equivalence(name):
         os.environ.pop(mp3.ENV_HELPERS, None)
 
 
+# Decoding in pieces
+#
+# On Windows a file of 2^31 samples or more is read through `_Pieces`, because
+# libsndfile cannot measure or seek it whole there. The fixtures are far shorter
+# than that, so these tests force the piecewise reader on and shrink the pieces
+# until each fixture spans several of them: the same code, joins and all.
+
+class Pieces:
+    """Force the piecewise reader on, with pieces of `samples`, for a block."""
+
+    def __init__(self, samples):
+        self._samples = samples
+
+    def __enter__(self):
+        os.environ[mp3.ENV_PIECES] = 'always'
+        os.environ[mp3.ENV_PIECE_SAMPLES] = str(self._samples)
+
+    def __exit__(self, *exc):
+        os.environ.pop(mp3.ENV_PIECES, None)
+        os.environ.pop(mp3.ENV_PIECE_SAMPLES, None)
+
+
+def test_pieces_policy():
+    print('when pieces are used')
+    layout = mp3.read_layout(fixture('truncating.mp3'))
+    check(not mp3._too_long(layout.frames, layout.estimate),
+          'a short file is not too long for Windows')
+    check(mp3._too_long(1 << 31), '2^31 samples is too long for Windows')
+    check(mp3._too_long(7_521_410_304), 'a 47 h file is too long for Windows')
+    check(not mp3._too_long(12 * 3600 * 44100), '12 h at 44.1 kHz is not')
+
+    os.environ.pop(mp3.ENV_PIECES, None)
+    check(not mp3._pieces_wanted(layout), 'auto: a short file is read whole')
+    driver = LocalDriver(fixture('truncating.mp3'))
+    check(not isinstance(driver._plain, mp3._Pieces), 'auto: the driver reads it whole')
+    driver.close()
+    with Pieces(300000):
+        check(mp3._pieces_wanted(layout), 'always: pieces are used')
+        os.environ[mp3.ENV_PIECES] = 'never'
+        check(not mp3._pieces_wanted(layout), 'never: pieces are not used')
+
+    per_frame = layout.samples_per_frame
+    with Pieces(1):
+        smallest = mp3._piece_samples(layout)
+        check(smallest >= (mp3._OVERLAP_FRAMES + mp3._VERIFY_FRAMES) * per_frame,
+              'a piece always holds a join\'s overlap and window', f'{smallest:,}')
+    with Pieces(1 << 40):
+        largest = mp3._piece_samples(layout)
+        check(largest + mp3._OFF_T_HEADROOM < mp3._OFF_T_LIMIT,
+              'a piece can never overflow a 32-bit position', f'{largest:,}')
+    with Pieces(300001):
+        check(mp3._piece_samples(layout) % per_frame == 0, 'pieces are whole frames')
+
+
+def test_pieces(name, samples):
+    path = fixture(name)
+    label = f'{name} in {samples:,}-sample pieces'
+    with Pieces(samples):
+        driver = LocalDriver(path)
+        pieces = driver._plain
+        if not check(isinstance(pieces, mp3._Pieces), f'{label}: read in pieces'):
+            driver.close()
+            return
+        frames, n_pieces, size = driver.frames, pieces._n_pieces, pieces._piece_samples
+        oracle = Oracle(path)
+        check(n_pieces >= 3, f'{label}: spans several pieces', f'{n_pieces}')
+        check(frames == oracle.frames, f'{label}: same length as the scan',
+              f'{frames:,} vs {oracle.frames:,}')
+
+        # One read of the whole file crosses every join, each checked against
+        # the decode it continues: the result is one continuous decode.
+        worst, detail = difference(oracle.read(frames + 10), driver.read(frames + 10))
+        check(worst == 0.0, f'{label}: one read of the whole file is identical', detail)
+        driver.close()
+        oracle.close()
+
+        # Broken reads and the streamer's seek-then-read are bounded rather
+        # than exact, for the reason the whole-file driver's are: libsndfile's
+        # output depends on where reads break and where seeks land.
+        for chunk in (1 << 16, 1000, 132300):
+            oracle, got = Oracle(path), LocalDriver(path)
+            position, worst, detail = 0, 0.0, ''
+            while True:
+                a, b = oracle.read(chunk), got.read(chunk)
+                step, why = difference(a, b)
+                if step > worst:
+                    worst, detail = step, f'at sample {position:,}: {why}'
+                if a.shape[0] == 0 and b.shape[0] == 0:
+                    break
+                position += b.shape[0]
+            check(position == frames, f'{label}: read whole in {chunk:,} chunks',
+                  f'{position:,} of {frames:,}')
+            check(worst <= TOLERATED, f'{label}: {chunk:,} chunks within the bound', detail)
+            oracle.close()
+            got.close()
+
+        oracle, got = Oracle(path), LocalDriver(path)
+        position, worst, detail = 0, 0.0, ''
+        while position < frames:
+            oracle.seek(position)
+            got.seek(position)
+            step, why = difference(oracle.read(44100), got.read(44100))
+            if step > worst:
+                worst, detail = step, f'at sample {position:,}: {why}'
+            position += 44100
+        check(worst <= TOLERATED, f'{label}: streamer pattern within the bound', detail)
+        oracle.close()
+        got.close()
+
+        # Reads placed on and around each join, from a fresh seek: nothing
+        # lost, nothing repeated.
+        for join in range(size, frames, size):
+            for before in (0, 1, mp3._VERIFY_MINIMUM - 1, mp3._VERIFY_MINIMUM, 5000):
+                start = join - before
+                oracle, got = Oracle(path), LocalDriver(path)
+                oracle.seek(start)
+                check(got.seek(start) == start, f'{label}: seek({start:,}) lands there')
+                a, b = oracle.read(20000), got.read(20000)
+                check(a.shape == b.shape, f'{label}: read across the join at {join:,} '
+                      f'from {before} before is the right length', f'{a.shape} vs {b.shape}')
+                worst, detail = difference(a, b)
+                check(worst <= TOLERATED, f'{label}: read across the join at {join:,} '
+                      f'from {before} before', detail)
+                oracle.close()
+                got.close()
+
+        # Seeks backwards and forwards between pieces on one reader.
+        oracle, got = Oracle(path), LocalDriver(path)
+        for target in (frames - 1000, 10, size + 7, frames // 2, 0, frames - 1, frames):
+            oracle.seek(target)
+            got.seek(target)
+            a, b = oracle.read(3000), got.read(3000)
+            worst, detail = difference(a, b)
+            check(a.shape == b.shape and worst <= TOLERATED,
+                  f'{label}: seek({target:,}) back and forth then read', detail)
+            check(got.tell() == target + b.shape[0], f'{label}: tell() after seek({target:,})')
+        oracle.close()
+        got.close()
+
+        # Into a caller's buffer, across a join.
+        plain, buffered = LocalDriver(path), LocalDriver(path)
+        start = size - 7000
+        plain.seek(start)
+        buffered.seek(start)
+        shape = (30000,) if driver.channels == 1 else (30000, driver.channels)
+        out = np.zeros(shape, dtype='float32')
+        a = plain.read(30000)
+        b = buffered.read(30000, out=out)
+        worst, detail = difference(a, b)
+        filled, _ = difference(a, out[:a.shape[0]])
+        check(worst == 0.0 and filled == 0.0, f'{label}: read into a caller buffer', detail)
+        plain.close()
+        buffered.close()
+
+
+def test_resumed_reads():
+    """Reads broken anywhere must return what one unbroken read returns.
+
+    libsndfile does not, on resume.mp3: a read resumed partway through a frame
+    comes back as near-silence for hundreds of samples. The streamer resumes
+    mid-frame at every chunk boundary (its look-ahead), so the driver keeps
+    every read libsndfile sees on a frame boundary (mp3._FrameAligned).
+    """
+    print('reads resumed partway through a frame')
+    path = fixture('resume.mp3')
+
+    def broken(reader, sizes):
+        parts = []
+        for size in sizes:
+            got = reader.read(size)
+            if got.shape[0] == 0:
+                break
+            parts.append(got)
+        return np.concatenate(parts)
+
+    raw = sf.SoundFile(path)
+    whole = raw.read(1 << 20, dtype='float32')
+    raw.close()
+    raw = sf.SoundFile(path)
+    worst, _ = difference(whole, broken(_Raw(raw), [1000] * 200)[:whole.shape[0]])
+    raw.close()
+    if worst == 0.0:
+        print('  (note: this libsndfile does not lose audio on resume.mp3; '
+              'the checks below still hold but prove less)')
+
+    def compare(label, sizes, what):
+        driver = LocalDriver(path)
+        one = driver.read(driver.frames)
+        driver.close()
+        driver = LocalDriver(path)
+        got = broken(driver, sizes)
+        driver.close()
+        check(got.shape == one.shape, f'resume.mp3 {label}: {what} read the whole file',
+              f'{got.shape} vs {one.shape}')
+        n = min(one.shape[0], got.shape[0])
+        worst, detail = difference(one[:n], got[:n])
+        check(worst == 0.0, f'resume.mp3 {label}: {what} match one unbroken read', detail)
+
+    irregular = [37, 1151, 1152, 1153, 5000, 44100, 999, 1, 2304, 70001] * 4
+    for sizes, what in (([1000] * 300, '1000-sample reads'), (irregular, 'irregular reads')):
+        compare('whole', sizes, what)
+        with Pieces(1152 * 40):
+            compare('in pieces', sizes, what)
+
+    # After a seek to the middle of a frame, too.
+    for start in (28500, 100001):
+        driver = LocalDriver(path)
+        driver.seek(start)
+        one = driver.read(40000)
+        driver.seek(start)
+        got = broken(driver, [999] * 41)[:40000]
+        driver.close()
+        worst, detail = difference(one, got)
+        check(worst == 0.0, f'resume.mp3: broken reads after seek({start:,}) match one read', detail)
+
+
+class _Raw:
+    """A bare SoundFile, read as float32, for the note in test_resumed_reads."""
+
+    def __init__(self, track):
+        self._track = track
+
+    def read(self, n):
+        return self._track.read(n, dtype='float32')
+
+
+def test_unknown_length_refused():
+    """A file libsndfile cannot measure must raise, not report 2^63 - 1 frames."""
+    print('files nothing can measure')
+
+    class Unmeasured:
+        frames = mp3._SF_COUNT_MAX
+        samplerate = 44100
+        channels = 1
+
+        def close(self):
+            pass
+
+    real_scan, real_soundfile = LocalDriver._scan, mp3.sf.SoundFile
+    LocalDriver._scan = lambda self, path: None
+    mp3.sf.SoundFile = lambda *a, **k: Unmeasured()
+    try:
+        try:
+            LocalDriver(fixture('tiny.mp3'))
+            raised = None
+        except OSError as e:
+            raised = e
+    finally:
+        LocalDriver._scan, mp3.sf.SoundFile = real_scan, real_soundfile
+    check(raised is not None, 'an unmeasurable file raises OSError')
+    check(raised is not None and 'tiny.mp3' in str(raised), 'and the error names the file',
+          str(raised))
+
+
 def main():
     test_layout()
     test_no_layout()
@@ -412,6 +666,15 @@ def main():
         test_eof(name)
         test_out_buffer(name)
         test_helper_equivalence(name)
+
+    test_resumed_reads()
+    test_pieces_policy()
+    test_unknown_length_refused()
+    for name in ('truncating.mp3', 'stereo.mp3', 'tagged.mp3'):
+        print(f'{name} in pieces')
+        frames = mp3.read_layout(fixture(name)).frames
+        for samples in (1152 * 50, frames // 3 + 1000):
+            test_pieces(name, samples)
 
     print(f'\n{checks} checks, '
           f'{"all passed" if not failures else f"{len(failures)} FAILED"}')

@@ -44,6 +44,17 @@ ENV_HELPERS = 'BUZZDETECT_MP3_HELPERS'
 ENV_TAILSCAN = 'BUZZDETECT_MP3_TAILSCAN'
 
 
+# Where a long file is decoded in pieces (see `_Pieces`): 'auto' (on Windows,
+# for a file too long for libsndfile's 32-bit positions there), 'always' (any
+# CBR file, any platform: how the test suite exercises it off Windows), or
+# 'never'.
+ENV_PIECES = 'BUZZDETECT_MP3_PIECES'
+
+# Samples per piece. Rounded down to whole MPEG frames. Small values exist for
+# the tests, which run the piecewise reader over short fixtures.
+ENV_PIECE_SAMPLES = 'BUZZDETECT_MP3_PIECE_SAMPLES'
+
+
 # Tells LocalDriver to work the layout out for itself, as distinct from being
 # handed None, which means there isn't one.
 _DISCOVER = object()
@@ -447,6 +458,556 @@ _VERIFY_MINIMUM = 64
 _REPLAY_LIMIT = 1 << 21
 
 
+class _FrameAligned:
+    """A SoundFile whose every read, as libsndfile sees it, ends on a frame.
+
+    libsndfile 1.2.2 loses audio when a read is resumed partway through an MPEG
+    frame. On some stretches of real recordings (measured on the 47 h
+    windows-troubleshoot file, on its seekable read paths: a plain SoundFile, a
+    scanned shim, a piece) the read after a break mid-frame comes back as
+    near-silence (~1e-9) for hundreds of samples instead of the audio an
+    unbroken read returns; differences up to 0.67 after 1000-sample reads, and
+    up to 0.03 at the streamer's own chunk boundaries, which are mid-frame
+    because of its look-ahead. Reads that end on a frame boundary come back
+    identical to an unbroken read, after any seek -- so that is all this does:
+    it reads up to the last frame boundary the caller asked for, decodes the
+    one frame past it, and keeps the rest of that frame for the next read.
+
+    The cost is one extra libsndfile read of at most a frame per call; the
+    caller's samples are still decoded straight into its buffer.
+
+    `position` is where the track is now, in its own samples, and the track's
+    sample 0 must be a frame boundary.
+    """
+
+    def __init__(self, track, per_frame, position=0):
+        self._track = track
+        self._per_frame = per_frame
+        self._position = position   # where libsndfile is
+        self._carry = None          # decoded past the caller's last read
+        self.frames = track.frames
+        self.samplerate = track.samplerate
+        self.channels = track.channels
+
+    def _drop_carry(self):
+        """Forget the carry, putting libsndfile back where the caller is."""
+        if self._carry is not None and self._carry.shape[0]:
+            self.seek(self._position - self._carry.shape[0])
+        self._carry = None
+
+    def read(self, n_samples, dtype='float32', out=None):
+        n = max(0, int(n_samples))
+        carry = self._carry
+        if carry is not None and carry.dtype != np.dtype(dtype):
+            self._drop_carry()
+            carry = None
+        if out is None:
+            shape = (n,) if self.channels == 1 else (n, self.channels)
+            out = np.empty(shape, dtype=dtype)
+        else:
+            out = out[:n]
+
+        filled = 0
+        if carry is not None and carry.shape[0]:
+            filled = min(n, carry.shape[0])
+            out[:filled] = carry[:filled]
+            self._carry = carry[filled:] if filled < carry.shape[0] else None
+        if filled == n:
+            return out[:filled]
+
+        per_frame = self._per_frame
+        cut = ((self._position + n - filled) // per_frame) * per_frame
+        if cut > self._position:
+            ask = cut - self._position
+            got = self._track.read(ask, dtype=dtype, out=out[filled:filled + ask])
+            filled += got.shape[0]
+            self._position += got.shape[0]
+            if got.shape[0] < ask:
+                return out[:filled]     # the end of the stream
+
+        if filled < n:
+            block = per_frame - self._position % per_frame
+            spare = self._track.read(block, dtype=dtype)
+            self._position += spare.shape[0]
+            take = min(n - filled, spare.shape[0])
+            out[filled:filled + take] = spare[:take]
+            filled += take
+            if take < spare.shape[0]:
+                self._carry = spare[take:]
+        return out[:filled]
+
+    def seek(self, sample_index):
+        self._carry = None
+        self._position = self._track.seek(sample_index)
+        return self._position
+
+    def tell(self):
+        carried = 0 if self._carry is None else self._carry.shape[0]
+        return self._position - carried
+
+    def seekable(self):
+        return True
+
+    def close(self):
+        self._carry = None
+        self._track.close()
+
+
+def _probe_window(track, first, boundary, window, per_frame):
+    """Decode the `window` samples of `track` just before absolute `boundary`.
+
+    `track` has decoded nothing yet and its sample 0 is absolute sample
+    `first`, a frame boundary. Returns the window and whatever came out with it
+    past `boundary`: every read here covers whole frames, so the overshoot is
+    already the start of what follows and is handed out next, and the track is
+    never asked to resume partway through a frame.
+    """
+    start = boundary - window
+    aligned = ((start - first) // per_frame) * per_frame
+    _skip_frames(track, aligned, per_frame)
+
+    lead = (start - first) - aligned
+    need = lead + window
+    whole = -(-need // per_frame) * per_frame
+    got = track.read(whole, dtype='float32')
+    if got.shape[0] < need:
+        raise EOFError('the fragment ended before the seam')
+    return got[lead:lead + window], got[lead + window:]
+
+
+def _skip_frames(track, count, per_frame):
+    """Decode and throw away `count` samples, a whole number of frames.
+
+    See LocalDriver._skip_aligned for why this is a whole-frame read and not a
+    seek.
+    """
+    if count % per_frame:
+        raise ValueError('fragment reads must cover whole frames')
+    step = per_frame * 910          # ~1M samples, still whole frames
+    while count > 0:
+        got = track.read(min(step, count), dtype='float32')
+        if got.shape[0] == 0:
+            raise EOFError('the fragment ended before the seam')
+        count -= got.shape[0]
+
+
+# Decoding a long file in pieces
+#
+# libsndfile 1.2.2 asks mpg123 for an mp3's length, and seeks in it, through
+# mpg123's off_t functions. On Windows off_t is 32 bits, so a file of 2^31
+# samples or more (13.5 h at 44.1 kHz) cannot be measured or seeked there:
+# libsndfile scans the whole file, overflows, reports a length of 2^63 - 1 and
+# marks the file unseekable. Every positional call the driver makes is broken
+# for such a file, and the field recordings are 47-50 h each.
+#
+# So on Windows a long CBR file is never opened whole. It is presented to
+# libsndfile as a series of byte ranges ("pieces") of about 2^30 samples, each
+# starting on a frame boundary, and inside a piece every position fits in 32
+# bits. A piece's byte range is shown with its length, so libsndfile estimates
+# rather than scans and opening one is instant; the length shown is padded so
+# the estimate can never come out short and clamp the end of the piece away
+# (the same truncation the tail read exists for). Pieces after the first begin
+# _OVERLAP_FRAMES early, and the join is chosen exactly as the tail's seam is:
+# re-decode a window the previous piece has just produced and keep the frame
+# boundary that reproduces it.
+#
+# Measured on the 47 h windows-troubleshoot file on Windows: every reference
+# window decoded on macOS, where nothing overflows, matches to within 1.7e-7,
+# and the length is exact. README.md has the numbers.
+
+# Windows' off_t, and so the longest stream libsndfile can measure there.
+_OFF_T_LIMIT = 1 << 31
+
+# Headroom under that limit, in samples, for both deciding which files need
+# pieces and capping the piece size: libsndfile's estimate of a piece runs a
+# frame or two (or, at low bitrates, a few percent) past its true length.
+_OFF_T_HEADROOM = 1 << 26
+
+_PIECE_SAMPLES = 1 << 30
+
+# Frames past a piece's nominal end included in its byte range. Nothing past
+# the end is read from a piece, but mpg123 is happier finding the next header
+# where it expects one than finding the end of the stream.
+_PIECE_END_MARGIN = 4
+
+
+def _pieces_wanted(layout):
+    """Does this file have to be decoded in pieces on this machine?"""
+    mode = os.environ.get(ENV_PIECES, 'auto').strip().lower()
+    if mode in ('0', 'off', 'no', 'false', 'never'):
+        return False
+    if mode in ('1', 'on', 'yes', 'true', 'always'):
+        return True
+    return os.name == 'nt' and _too_long(layout.frames, layout.estimate)
+
+
+def _too_long(*lengths):
+    """Would libsndfile overflow on Windows for a stream of any of `lengths`?"""
+    return max(lengths) + _OFF_T_HEADROOM >= _OFF_T_LIMIT
+
+
+def _piece_samples(layout):
+    per_frame = layout.samples_per_frame
+    raw = os.environ.get(ENV_PIECE_SAMPLES, '').strip()
+    samples = int(raw) if raw else _PIECE_SAMPLES
+    # Long enough that a join's overlap and verification window fit inside one
+    # piece; short enough that no piece can overflow.
+    shortest = (_OVERLAP_FRAMES + _VERIFY_FRAMES + 2) * per_frame
+    longest = (_OFF_T_LIMIT - 2 * _OFF_T_HEADROOM) // 2 * 2
+    samples = min(max(samples, shortest), longest)
+    return (samples // per_frame) * per_frame
+
+
+class _BoundedFile:
+    """File-like shim over path[start:end] that reports a length of `reported`.
+
+    Reads stop at `end`, whatever is reported. Reporting more than is really
+    there is deliberate (see `_Pieces._open_piece`): libsndfile extrapolates the
+    sample count from the reported length and the first frame's size, and
+    clamps reads to that, so the report is padded to keep the estimate from ever
+    falling short. Once the real bytes run out mpg123 simply sees the end of
+    the stream.
+
+    As with `_LengthHidingFile`, the lie is told only to the seek-to-end that
+    asks for the length, not to the tell()s libsndfile uses for bookkeeping.
+    """
+
+    def __init__(self, path, start, end, reported):
+        self._file = open(path, 'rb', buffering=_BUFFER_BYTES)
+        self._start = start
+        self._length = end - start
+        self._reported = reported
+        self._at_end = False
+        self._file.seek(start)
+
+    def _left(self):
+        return max(0, self._length - (self._file.tell() - self._start))
+
+    def read(self, count=-1):
+        left = self._left()
+        count = left if count is None or count < 0 else min(count, left)
+        return self._file.read(count)
+
+    def readinto(self, buffer):
+        view = memoryview(buffer)
+        left = self._left()
+        if left < len(view):
+            view = view[:left]
+        return self._file.readinto(view)
+
+    def tell(self):
+        if self._at_end:
+            return self._reported
+        return self._file.tell() - self._start
+
+    def seek(self, offset, whence=os.SEEK_SET):
+        self._at_end = (whence == os.SEEK_END and offset == 0)
+        if self._at_end:
+            self._file.seek(self._start + self._length, os.SEEK_SET)
+            return self._reported
+        if whence == os.SEEK_END:
+            target = self._start + self._length + offset
+        elif whence == os.SEEK_SET:
+            target = self._start + offset
+        else:
+            target = self._file.tell() + offset
+        return self._file.seek(max(self._start, target), os.SEEK_SET) - self._start
+
+    def close(self):
+        self._file.close()
+
+
+class PiecewiseError(OSError):
+    """A long mp3 could not be decoded in pieces."""
+
+
+class _Pieces:
+    """soundfile.SoundFile-alike over a long CBR mp3, decoded in pieces.
+
+    Presents the whole file -- `frames`, `samplerate`, `channels`, `read`,
+    `seek` -- while libsndfile only ever sees one piece of fewer than 2^31
+    samples at a time. LocalDriver uses it in place of the plain SoundFile it
+    would otherwise read the body through.
+
+    Reads are what one continuous decode produces, across joins included,
+    because each join is verified against the decode it continues. A seek opens
+    the piece holding the target and seeks inside it, which returns what a seek
+    in the whole file returns: an mpg123 seek resets the decoder, so which frame
+    the piece starts on stops mattering (the same measurement the tail's seek
+    path rests on).
+    """
+
+    def __init__(self, path, layout, piece_samples):
+        self._path = path
+        self._layout = layout
+        per_frame = layout.samples_per_frame
+        self._per_frame = per_frame
+        self._piece_frames = piece_samples // per_frame
+        self._piece_samples = self._piece_frames * per_frame
+        self._n_pieces = -(-layout.n_frames // self._piece_frames)
+        self._audio_end = os.path.getsize(path) - _trailing_tag_size(path)
+
+        self.samplerate = layout.samplerate
+        self.channels = layout.channels
+        self.frames = layout.frames
+
+        self._index = None      # which piece is open
+        self._shim = None
+        self._track = None
+        self._first = 0         # absolute sample of the open track's sample 0
+        self._carry = None      # samples a join decoded but has not handed out
+        self._position = 0
+        self._fresh = True      # nothing decoded since the last seek
+
+        self._adopt(0, *self._open_piece(0, 0), carry=None)
+
+    # Pieces
+    #
+    def _piece_end(self, index):
+        return min((index + 1) * self._piece_frames, self._layout.n_frames) * self._per_frame
+
+    def _open_piece(self, index, overlap):
+        """Open piece `index`, starting `overlap` frames before its first sample.
+
+        Returns (shim, track, first_sample). Raises PiecewiseError if the frame
+        arithmetic cannot find the boundary or libsndfile will not open it.
+        """
+        layout = self._layout
+        first_frame = index * self._piece_frames - overlap
+        if first_frame < 0:
+            raise PiecewiseError(f'piece {index} cannot start {overlap} frames early')
+        last_frame = (index + 1) * self._piece_frames + _PIECE_END_MARGIN
+
+        if first_frame == 0:
+            start = layout.audio_start
+        else:
+            start = layout.frame_offset(self._path, first_frame)
+        if last_frame >= layout.n_frames:
+            end = self._audio_end
+            last_frame = layout.n_frames
+        else:
+            end = layout.frame_offset(self._path, last_frame)
+        if start is None or end is None or end <= start:
+            raise PiecewiseError(f'could not locate the frames of piece {index}')
+
+        with open(self._path, 'rb') as f:
+            f.seek(start)
+            header = _parse_header(f.read(4), 0)
+        if header is None:
+            raise PiecewiseError(f'piece {index} does not start on a frame header')
+
+        # Pad the length libsndfile is shown so its estimate (shown length times
+        # samples per frame over the first frame's size) is at least one frame
+        # more than the piece holds, whether the first frame is padded or not.
+        n_frames = last_frame - first_frame
+        reported = max(end - start, n_frames * header['size']) + header['size']
+        estimate = reported * header['samples'] // header['size']
+        if estimate >= _OFF_T_LIMIT:
+            raise PiecewiseError(f'piece {index} is too long for libsndfile '
+                                 f'({estimate:,} samples)')
+
+        shim = _BoundedFile(self._path, start, end, reported)
+        try:
+            track = sf.SoundFile(shim)
+        except Exception as e:
+            shim.close()
+            raise PiecewiseError(f'libsndfile would not open piece {index}: {e}') from e
+        if track.samplerate != self.samplerate or track.channels != self.channels:
+            track.close()
+            shim.close()
+            raise PiecewiseError(f'piece {index} decodes as a different stream')
+        return shim, track, first_frame * self._per_frame
+
+    def _adopt(self, index, shim, track, first, carry):
+        """Make `track` the open piece. It has decoded nothing, or else whole
+        frames up to `carry`, which begins at the piece's first sample."""
+        self._release()
+        position = 0 if carry is None else index * self._piece_samples - first + carry.shape[0]
+        self._index = index
+        self._shim = shim
+        self._track = _FrameAligned(track, self._per_frame, position)
+        self._first = first
+        self._carry = carry
+
+    def _release(self):
+        if self._track is not None:
+            self._track.close()
+            self._track = None
+        if self._shim is not None:
+            self._shim.close()
+            self._shim = None
+        self._index = None
+        self._carry = None
+
+    def _open_for_seek(self, index):
+        if self._index == index:
+            return
+        overlap = 0 if index == 0 else _OVERLAP_FRAMES
+        self._adopt(index, *self._open_piece(index, overlap), carry=None)
+
+    def _cross(self, reference):
+        """Move from the open piece to the next, continuing the decode.
+
+        `reference` is the end of what the open piece just produced in the
+        caller's read. Of the two frame boundaries either side of the overlap,
+        the one whose decode of that window comes back identical is kept; see
+        LocalDriver._ensure_tail, which this mirrors.
+        """
+        index = self._index + 1
+        boundary = index * self._piece_samples
+        best = None         # (residual, shim, track, first, carry)
+        for overlap in (_OVERLAP_FRAMES, _OVERLAP_FRAMES + 1):
+            try:
+                shim, track, first = self._open_piece(index, overlap)
+            except PiecewiseError:
+                continue
+            try:
+                if reference is None:
+                    _, carry = _probe_window(track, first, boundary, 0, self._per_frame)
+                    self._adopt(index, shim, track, first, carry)
+                    _warn_once(
+                        'piece-unverified',
+                        f'joining the pieces of {os.path.basename(self._path)} without '
+                        'a read to check the join against. Samples near the join may '
+                        'differ from a whole-file decode in the last digit; nothing '
+                        'is lost or repeated.'
+                    )
+                    return
+                got, carry = _probe_window(track, first, boundary,
+                                           reference.shape[0], self._per_frame)
+                residual = float(np.max(np.abs(got - reference))) if got.size else 0.0
+                if residual == 0.0:
+                    if best is not None:
+                        best[2].close()
+                        best[1].close()
+                    self._adopt(index, shim, track, first, carry)
+                    return
+                if residual <= _SEAM_TOLERANCE and (best is None or residual < best[0]):
+                    if best is not None:
+                        best[2].close()
+                        best[1].close()
+                    best = (residual, shim, track, first, carry)
+                    continue
+            except Exception:
+                pass
+            track.close()
+            shim.close()
+
+        if best is None:
+            raise PiecewiseError(
+                f'could not join pieces {index - 1} and {index} of '
+                f'{os.path.basename(self._path)}: neither frame boundary '
+                'reproduced the decode'
+            )
+        _, shim, track, first, carry = best
+        self._adopt(index, shim, track, first, carry)
+
+    # Reading
+    #
+    def _take(self, n_samples, dtype, out):
+        """Up to `n_samples` from the open piece, out of the carry first."""
+        carry = self._carry
+        if carry is None or carry.shape[0] == 0:
+            self._carry = None
+            if out is None:
+                return self._track.read(n_samples, dtype=dtype)
+            return self._track.read(n_samples, dtype=dtype, out=out[:n_samples])
+
+        take = min(n_samples, carry.shape[0])
+        head, self._carry = carry[:take], carry[take:]
+        if take < n_samples:
+            rest = self._track.read(n_samples - take, dtype='float32')
+            if rest.shape[0]:
+                head = np.concatenate((head, rest))
+        if dtype != 'float32':
+            head = head.astype(dtype)
+        if out is None:
+            return head
+        out[:head.shape[0]] = head
+        return out[:head.shape[0]]
+
+    def read(self, n_samples, dtype='float32', out=None):
+        want = max(0, min(int(n_samples), self.frames - self._position))
+        if want == 0:
+            return self._empty(dtype, out)
+
+        end = self._piece_end(self._index)
+        if (self._fresh and self._index + 1 < self._n_pieces
+                and end - self._position < _VERIFY_MINIMUM):
+            # A read beginning a handful of samples before a join, straight
+            # after a seek, leaves nothing to check the join against. It needs
+            # nothing: seek the next piece to the same place and serve the read
+            # from there, which is what a seek in the whole file returns.
+            self._open_for_seek(self._index + 1)
+            self._track.seek(self._position - self._first)
+            end = self._piece_end(self._index)
+
+        if self._position + want <= end:
+            data = self._take(want, dtype, out)
+            self._position += data.shape[0]
+            self._fresh = False
+            return data
+
+        # The read crosses one join or more. Decode as float32 throughout, so
+        # each join can be checked against what came before it.
+        parts = []
+        remaining = want
+        while remaining > 0:
+            end = self._piece_end(self._index)
+            if self._position >= end:
+                if self._index + 1 >= self._n_pieces:
+                    break
+                last = parts[-1] if parts else None
+                window = _VERIFY_FRAMES * self._per_frame
+                if last is not None and last.shape[0] >= _VERIFY_MINIMUM:
+                    reference = last[-min(window, last.shape[0]):]
+                else:
+                    reference = None
+                self._cross(reference)
+                continue
+            got = self._take(min(remaining, end - self._position), 'float32', None)
+            if got.shape[0] == 0:
+                break
+            parts.append(got)
+            self._position += got.shape[0]
+            remaining -= got.shape[0]
+            self._fresh = False
+
+        data = np.concatenate(parts) if len(parts) > 1 else (
+            parts[0] if parts else self._empty('float32', None))
+        if dtype != 'float32':
+            data = data.astype(dtype)
+        if out is None:
+            return data
+        out[:data.shape[0]] = data
+        return out[:data.shape[0]]
+
+    def _empty(self, dtype, out):
+        if out is not None:
+            return out[:0]
+        shape = (0,) if self.channels == 1 else (0, self.channels)
+        return np.zeros(shape, dtype=dtype)
+
+    def seek(self, sample_index):
+        target = max(0, min(int(sample_index), self.frames))
+        index = min(target // self._piece_samples, self._n_pieces - 1)
+        self._open_for_seek(index)
+        self._carry = None
+        self._track.seek(target - self._first)
+        self._position = target
+        self._fresh = True
+        return target
+
+    def tell(self):
+        return self._position
+
+    def seekable(self):
+        return True
+
+    def close(self):
+        self._release()
+
+
 class LocalDriver:
     """soundfile.SoundFile-alike that reports and reads an mp3's true length.
 
@@ -510,6 +1071,29 @@ class LocalDriver:
     def _open(self, path, layout):
         if layout is _DISCOVER:
             layout = read_layout(path)
+        if layout is not None and _pieces_wanted(layout):
+            try:
+                pieces = _Pieces(path, layout, _piece_samples(layout))
+            except PiecewiseError as e:
+                if os.name == 'nt' and _too_long(layout.frames, layout.estimate):
+                    # Nothing else can read this file here: the whole-file
+                    # paths below are exactly what overflows.
+                    raise PiecewiseError(
+                        f'cannot read {os.path.basename(path)}: it is too long for '
+                        f'libsndfile on Windows to open whole, and decoding it in '
+                        f'pieces failed ({e})'
+                    ) from e
+                pieces = None
+            if pieces is not None:
+                # The pieces stand in for the plain body, and they reach the end
+                # of the file, so there is no clamp and no tail to stitch on.
+                self._layout = layout
+                self._plain = pieces
+                self._clamp = layout.frames
+                self.samplerate = layout.samplerate
+                self.channels = layout.channels
+                self.frames = layout.frames
+                return
         if layout is not None:
             try:
                 plain = sf.SoundFile(path)
@@ -517,7 +1101,7 @@ class LocalDriver:
                 plain = None
             if plain is not None and self._agrees(plain, layout):
                 self._layout = layout
-                self._plain = plain
+                self._plain = _FrameAligned(plain, layout.samples_per_frame)
                 self._clamp = plain.frames
                 self.samplerate = layout.samplerate
                 self.channels = layout.channels
@@ -556,6 +1140,18 @@ class LocalDriver:
             # wrong length is handled downstream as a short read at EOF.
             self._close_shim()
             self._scanned = sf.SoundFile(path)
+            if not 0 < self._scanned.frames < _SF_COUNT_MAX:
+                # ...unless libsndfile has no estimate either. 2^63 - 1 is its
+                # way of saying it does not know, and passing that on as a
+                # length makes the streamer try to chunk ~10^12 chunks.
+                frames = self._scanned.frames
+                self._scanned.close()
+                self._scanned = None
+                why = ('the file is too long for libsndfile on Windows to measure, '
+                       'and it is not a constant-bitrate mp3 that could be read '
+                       'in pieces') if os.name == 'nt' else 'libsndfile cannot measure it'
+                raise OSError(f'cannot read {os.path.basename(path)}: {why} '
+                              f'(reported length {frames})')
 
         self.samplerate = self._scanned.samplerate
         self.channels = self._scanned.channels
@@ -713,7 +1309,8 @@ class LocalDriver:
             if opened is None:
                 continue
             shim, track, first = opened
-            self._tail_shim, self._tail, self._tail_first = shim, track, first
+            self._tail_shim, self._tail_first = shim, first
+            self._tail = _FrameAligned(track, self._layout.samples_per_frame)
             self._tail_overlap = overlap
             self._tail_position = None
             self._carry = None
@@ -781,8 +1378,11 @@ class LocalDriver:
 
     def _adopt_tail(self, shim, track, first, overlap, carry):
         """Take ownership of a fragment sitting on the seam's frame boundary."""
+        # The probe decoded whole frames from the fragment's start, ending
+        # where the carry ends.
         self._tail_shim = shim
-        self._tail = track
+        self._tail = _FrameAligned(track, self._layout.samples_per_frame,
+                                   self._clamp - first + carry.shape[0])
         self._tail_first = first
         self._tail_overlap = overlap
         self._tail_position = self._clamp
