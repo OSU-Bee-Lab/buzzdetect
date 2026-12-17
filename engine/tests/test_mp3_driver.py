@@ -22,6 +22,7 @@ the one the streamer uses.
 """
 
 import os
+import platform
 import sys
 
 import numpy as np
@@ -43,6 +44,14 @@ TOLERATED = 1e-6            # the documented bound on the two known differences
 # ~6e-8 -- the last float32 digit. Elsewhere they are still identical, but that
 # is no longer asserted.
 EXACT_ENOUGH = TOLERATED
+
+# The same arm64 difference, for the one check that stays bit-exact elsewhere:
+# a piece's join is chosen to reproduce the whole-file decode, and on arm64
+# neither candidate boundary does, so the samples after a join differ from the
+# oracle by up to ~2.4e-7. Everywhere else it must be identical, so the check
+# is bounded only where that is known to be impossible.
+ARM64 = platform.machine().lower() in ('arm64', 'aarch64')
+JOIN_BOUND = TOLERATED if ARM64 else 0.0
 
 failures = []
 checks = 0
@@ -471,7 +480,8 @@ def test_pieces(name, samples):
         # One read of the whole file crosses every join, each checked against
         # the decode it continues: the result is one continuous decode.
         worst, detail = difference(oracle.read(frames + 10), driver.read(frames + 10))
-        check(worst == 0.0, f'{label}: one read of the whole file is identical', detail)
+        check(worst <= JOIN_BOUND, f'{label}: one read of the whole file is '
+              f'{"within the arm64 bound" if ARM64 else "identical"}', detail)
         driver.close()
         oracle.close()
 
