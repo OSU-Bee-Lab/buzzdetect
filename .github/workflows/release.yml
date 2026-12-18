@@ -24,7 +24,8 @@ jobs:
   # existing tag the macOS jobs would re-sign new .app.tar.gz files while
   # latest.json kept the previous build's signatures, and every macOS client
   # would fail the update with "signature verification failed". Deleting the
-  # stale manifest before the matrix starts makes this run write it fresh.
+  # stale manifest before the matrix starts makes this run write it fresh. The
+  # updater-manifest job then replaces it with one covering every platform.
   reset-updater-manifest:
     runs-on: ubuntu-latest
     permissions:
@@ -56,9 +57,9 @@ jobs:
   # uploaded for them stays on the release untouched.
   #
   # No universal macOS build: onnxruntime publishes no universal2 wheel, so
-  # PyInstaller can only freeze the engine for the arch it runs on. macos-14
-  # is Apple silicon, macos-15-intel is Intel -- don't move that one back to
-  # macos-13, which GitHub has retired: the job doesn't fail, it queues
+  # PyInstaller can only freeze the engine for the arch it runs on. macos-15
+  # is Apple silicon (macos-14 stopped being schedulable in Dec 2026),
+  # macos-15-intel is Intel -- don't move that one back to macos-13, which GitHub has retired: the job doesn't fail, it queues
   # forever, stranding rename-assets behind it.
   #
   # The CUDA variant is a separate installer rather than a fatter default one:
@@ -90,7 +91,7 @@ jobs:
           set -euo pipefail
           cat > all.json <<'JSON'
           [
-            {"id": "macos-arm",    "platform": "macos-14",       "triple": "aarch64-apple-darwin",     "args": "--bundles dmg,app",                                              "engine_flags": "", "portable": ""},
+            {"id": "macos-arm",    "platform": "macos-15",       "triple": "aarch64-apple-darwin",     "args": "--bundles dmg,app",                                              "engine_flags": "", "portable": ""},
             {"id": "macos-intel",  "platform": "macos-15-intel", "triple": "x86_64-apple-darwin",      "args": "--bundles dmg,app",                                              "engine_flags": "", "portable": ""},
             {"id": "linux",        "platform": "ubuntu-22.04",   "triple": "x86_64-unknown-linux-gnu", "args": "--bundles appimage,deb --verbose",                                        "engine_flags": "", "portable": ""},
             {"id": "windows",      "platform": "windows-latest", "triple": "x86_64-pc-windows-msvc",   "args": "--bundles nsis",                                                 "engine_flags": "", "portable": ""},
@@ -308,42 +309,23 @@ jobs:
             \( -name '*.AppImage' -o -name '*.deb' -o -name '*.exe' -o -name '*.zip' \) \
             -exec ls -lh {} + 2>/dev/null || true
 
-  # latest.json advertising a signature that doesn't belong to the artifact it
-  # points at makes the in-app updater fail for every user. Each platform
-  # entry's signature must equal the sidecar .sig published beside the artifact.
-  verify-updater-manifest:
+  # tauri-action's latest.json only covers the legs built in this run, so a
+  # release finished with `only` would strand every other platform's users.
+  # Rebuild it from the .sig files on the release, which cover all runs. Fails
+  # if any platform is still missing.
+  updater-manifest:
     needs: build
     if: ${{ always() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
-      # write, not read: draft releases are only visible to tokens with push access
       contents: write
     steps:
-      - name: Verify latest.json signatures match the published artifacts
+      - uses: actions/checkout@v4
+      - name: Rebuild latest.json from the published signatures
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag || github.ref_name }}
-        run: |
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" \
-            -p latest.json -p '*.sig' -D . --clobber
-          python3 - <<'PY'
-          import json, os, sys
-
-          manifest = json.load(open('latest.json'))
-          failed = False
-          for name, platform in manifest['platforms'].items():
-              sidecar = os.path.basename(platform['url']) + '.sig'
-              if not os.path.exists(sidecar):
-                  print(f'FAIL {name}: no {sidecar} published alongside the artifact')
-                  failed = True
-                  continue
-              if platform['signature'].strip() != open(sidecar).read().strip():
-                  print(f'FAIL {name}: latest.json signature does not match {sidecar}')
-                  failed = True
-              else:
-                  print(f'ok   {name} -> {sidecar}')
-          sys.exit(1 if failed else 0)
-          PY
+        run: node scripts/updater-manifest.mjs "$TAG"
 
   # Renames the installers to something a user can recognise: the raw ones
   # carry version and arch strings that mean nothing to someone just trying to

@@ -13,10 +13,14 @@ exhibits a specific shape:
   tagged.mp3      truncating.mp3 behind the recorder's own ID3v2 tag
   stereo.mp3      a stereo excerpt at a different bitrate
   tiny.mp3        a few frames, shorter than the fragment window
+  resume.mp3      the first frames of a recording on which libsndfile loses
+                  audio when a read is resumed partway through a frame (see
+                  mp3._FrameAligned); cut from 240723_0946.mp3, the 47 h file
+                  in the windows-troubleshoot bundle
 
 Regenerating them needs the corpus; running the tests does not.
 
-    python3 tests/make_fixtures.py <mono.mp3> <stereo.mp3>
+    python3 tests/make_fixtures.py <mono.mp3> <stereo.mp3> [<resume.mp3>]
 """
 
 import os
@@ -34,6 +38,7 @@ FIXTURES = os.path.join(HERE, 'fixtures')
 MONO_FRAMES = 1914          # ~300 KB, and a tail of about three frames
 STEREO_FRAMES = 240
 TINY_FRAMES = 6
+RESUME_FRAMES = 160       # ~25 KB; the first bad resume is 0.66 s in
 
 
 def frames_from(path, start, count):
@@ -117,6 +122,14 @@ def main():
 
     start, _ = first_frame_with(stereo, padding=1)
     write('stereo.mp3', frames_from(stereo, start, STEREO_FRAMES))
+
+    if len(sys.argv) > 3:
+        resume = sys.argv[3]
+        with open(resume, 'rb') as f:
+            skip = mp3._id3v2_size(f)
+            f.seek(skip)
+            start = skip + mp3._find_frame(f.read(1 << 13))['offset']
+        write('resume.mp3', frames_from(resume, start, RESUME_FRAMES))
 
     print('wrote:')
     for name in sorted(os.listdir(FIXTURES)):

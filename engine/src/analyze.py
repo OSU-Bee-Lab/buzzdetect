@@ -93,6 +93,7 @@ class Analyzer:
             include_hidden_dirs: bool = False,
             only: list = None,
             results_csv: str = None,
+            write_manifest: bool = True,
             coordinator: Coordinator = None,
     ):
         """Initialize the analyzer with configuration parameters.
@@ -131,6 +132,7 @@ class Analyzer:
         self.include_hidden_dirs = include_hidden_dirs
         self.only = only
         self.results_csv = results_csv
+        self.write_manifest = write_manifest
         if results_csv is not None and (only is None or len(only) != 1):
             raise ValueError('results_csv names the result of one file, so only must name exactly one')
 
@@ -350,7 +352,13 @@ class Analyzer:
     def _check_manifest(self):
         """Guard against writing schema-incompatible results into an existing
         output folder (e.g. resuming with a different neuron set). Returns False
-        if the run conflicts with the folder's existing manifest."""
+        if the run conflicts with the folder's existing manifest.
+
+        With write_manifest off there is neither check nor manifest: the host
+        has asked for results alone (a viewer analyzing one file beside the
+        audio, say), and owns keeping its own runs consistent."""
+        if not self.write_manifest:
+            return True
         manifest = build_manifest(
             modelname=self.modelname,
             framehop_prop=self.framehop_prop,
@@ -586,6 +594,7 @@ def analyze(
         include_hidden_dirs: bool = False,
         only: list = None,
         results_csv: str = None,
+        write_manifest: bool = True,
         q_gui: multiprocessing.Queue = None,
         event_stopanalysis: multiprocessing.Event = None,
 ):
@@ -656,6 +665,10 @@ def analyze(
     results_csv : str, optional
         The result file for a one-file run (only names one file), in place of the
         name built from its ident. Usually set by resolving a .csv dir_out.
+    write_manifest : bool, optional
+        Check and write buzzdetect_manifest.json in the output folder, by default
+        True. Off, the run writes only results (and its log): nothing locks the
+        folder, and nothing stops a resumed file mixing settings.
     q_gui : multiprocessing.Queue, optional
         Queue for passing log messages to GUI, by default None
     event_stopanalysis : multiprocessing.Event, optional
@@ -707,6 +720,7 @@ def analyze(
         include_hidden_dirs=include_hidden_dirs,
         only=paths.only,
         results_csv=paths.results_csv,
+        write_manifest=write_manifest,
         coordinator=coordinator
     )
 

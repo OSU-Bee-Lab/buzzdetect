@@ -219,6 +219,13 @@ def validate_results_csv(results_csv: str):
         return ArgValid(False, "must be a path ending in .csv")
     return ArgValid(True, None)
 
+def validate_write_manifest(write_manifest: bool):
+    return validate_int(
+        value=write_manifest,
+        none_ok=False,
+        value_max=1,
+    )
+
 def validate_gain(gain: float):
     try:
         gain = float(gain)
@@ -251,4 +258,5 @@ validate_map = {
     'include_hidden_dirs': validate_include_hidden_dirs,
     'only': validate_only,
     'results_csv': validate_results_csv,
+    'write_manifest': validate_write_manifest,
 }

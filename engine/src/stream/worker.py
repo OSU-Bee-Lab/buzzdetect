@@ -18,6 +18,10 @@ from src.inference.models import OnnxModel
 from src.pipeline.progress_json import emit_progress
 from src.pipeline.benchmark import now
 
+# Longer than any recording is going to be; a driver reporting more than this
+# does not know the file's length.
+MAX_PLAUSIBLE_DURATION_S = 366 * 24 * 3600
+
 
 def resampled_length(n, rate_in, rate_out):
     """How many samples soxr.resample returns for `n` samples in.
@@ -84,6 +88,12 @@ class WorkerStreamer:
 
         self.log(msg, level)
 
+    def _refuse(self, a_file: AssignFile, reason: str):
+        """Skip a file that cannot be opened or measured, and say why."""
+        self.log(f'Skipping {a_file.shortpath_audio}; cannot read it ({reason})', 'ERROR')
+        emit_progress('file_skip', path=a_file.shortpath_audio, reason='unreadable')
+        a_file.chunklist = []
+
     def _chunk_file(self, a_file: AssignFile):
         if self.coordinator.event_exitanalysis.is_set():
             a_file.chunklist = []
@@ -101,8 +111,19 @@ class WorkerStreamer:
             a_file.chunklist = []
             return
 
-        a_file.track = build_track(a_file.path_audio)
-        a_file.duration_audio = get_duration(a_file, q_log=self.coordinator.q_log)
+        try:
+            a_file.track = build_track(a_file.path_audio)
+            a_file.duration_audio = get_duration(a_file, q_log=self.coordinator.q_log)
+        except Exception as e:
+            self._refuse(a_file, f'{type(e).__name__}: {e}')
+            return
+
+        if not 0 <= a_file.duration_audio <= MAX_PLAUSIBLE_DURATION_S:
+            # A driver that cannot tell how long a file is must not be believed:
+            # libsndfile's "unknown" is 2^63 - 1 frames, and chunking that tries
+            # to allocate an array of ~10^12 chunk starts.
+            self._refuse(a_file, f'implausible duration of {a_file.duration_audio:.4g} s')
+            return
 
         # if the file hasn't been started, chunk the whole file
         if not os.path.exists(a_file.path_results_partial):
