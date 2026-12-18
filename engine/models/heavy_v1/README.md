@@ -12,13 +12,13 @@ In our observations, this model scores clear buzzes much higher than background 
 
 ## Metrics @0.5% FPR
 
-The following table summarizes model performance in various real-world passive monitoring deployments. Each row represents results from a single recorder in a single crop, with an even subsample of audio analyzed across an entire day\*.
+The following table summarizes model performance for detecting insect flight buzzes with the `ins_buzz` neuron in various real-world passive monitoring deployments. Each row represents results from a single recorder in a single crop, with an even subsample of audio analyzed across an entire day\*.
 
 \*Audio from watermelon and chicory only covered from 6 am to 10 pm
 
 ### By deployment
 
-| Deployment | Sensitivity, excluding quiet buzzes | Sensitivity, all buzzes | Precision |
+| Deployment | Sensitivity,<br>excluding quiet buzzes | Sensitivity,<br>all buzzes | Precision |
 |------------------|-----------------:|-----------------:|-----------------:|
 | Mustard | 58.6% | 54.6% | 97.7% |
 | Soybean | 51.7% | 49.3% | 94.0% |

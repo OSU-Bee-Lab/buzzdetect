@@ -1,6 +1,6 @@
 ## Metrics @0.5% FPR
 
-The following table summarizes model performance in various real-world passive monitoring deployments. Each row represents results from a single recorder in a single crop, with an even subsample of audio analyzed across an entire day.
+The following table summarizes model performance for detecting insect flight buzzes with the `ins_buzz` neuron in various real-world passive monitoring deployments. Each row represents results from a single recorder in a single crop, with an even subsample of audio analyzed across an entire day.
 
 ### Note: distilled model
 
@@ -8,7 +8,7 @@ This lightweight model was distilled from a larger model that was trained on the
 
 ### By deployment
 
-| Deployment | Sensitivity, excluding quiet buzzes | Sensitivity, all buzzes | Precision |
+| Deployment | Sensitivity,<br>excluding quiet buzzes | Sensitivity,<br>all buzzes | Precision |
 |------------------|-----------------:|-----------------:|-----------------:|
 | Mustard | 81.8% | 76.8% | 98.4% |
 | Soybean | 68.4% | 64.0% | 95.4% |
