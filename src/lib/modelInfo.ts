@@ -15,6 +15,9 @@ export interface ModelInfo {
 export interface ModelDetails {
 	name: string;
 	description: string | null;
+	/** config_model.json's hand-written account of what came from which source
+	 * model; null when it has none. */
+	sources_description: string | null;
 	readme: string | null;
 	/** config_model.json's provenance block; null for a model exported without one. */
 	metadata: ModelMetadata | null;
@@ -27,13 +30,10 @@ export interface ModelDetails {
 }
 
 export interface ModelMetadata {
-	modelname_internal?: string;
 	trained_date?: string;
-	embeddername?: string;
-	set?: string;
-	branch?: string;
-	teacher?: string;
-	ensemble_of?: string[];
+	/** The name it was trained under in buzzdetect-training. Internal, like
+	 * anything else here: don't show it. */
+	modelname_internal?: string;
 	[key: string]: unknown;
 }
 
@@ -58,8 +58,6 @@ export interface LicenseComponent {
 	revision?: string;
 	paper?: string;
 	note?: string;
-	/** How the weights got into the model: 'embedder', 'teacher <name>', 'init'. */
-	via?: string[];
 	commercial_use?: boolean;
 	share_alike?: boolean;
 	/** false when the authors state no licence for the weights. */
@@ -93,9 +91,9 @@ export interface Citation {
 	bibtex: string;
 }
 
-/** How to cite a model: which model (its name, the name it was trained
- * under, its date and the hash of its graph, which pins it exactly), who made
- * it, and the buzzdetect version it was run with. */
+/** How to cite a model: which model (its name, its date and the hash of its
+ * graph, which pins it exactly), who made it, and the buzzdetect version it
+ * was run with. */
 export function citeModel(
 	name: string,
 	details: Pick<ModelDetails, 'metadata' | 'licenses'>,
@@ -105,7 +103,6 @@ export function citeModel(
 	const md = details.metadata ?? {};
 	const own = details.licenses?.model ?? {};
 	const authors = own.authors ?? [];
-	const internal = md.modelname_internal && md.modelname_internal !== name ? md.modelname_internal : null;
 	const date = md.trained_date ?? null;
 	const year = date?.slice(0, 4) ?? null;
 	const version = appVersion ? `v${appVersion}` : null;
@@ -117,7 +114,7 @@ export function citeModel(
 	const text =
 		[
 			lead ? `${lead}${year ? ` (${year})` : ''}.` : year ? `(${year}).` : null,
-			`${name}${internal ? ` (trained as ${internal})` : ''} [buzzdetect model${date ? `, trained ${date}` : ''}].`,
+			`${name} [buzzdetect model${date ? `, trained ${date}` : ''}].`,
 			own.publisher && authors.length ? `${own.publisher}.` : null,
 			`Run with buzzdetect${version ? ` ${version}` : ''}, ${BUZZDETECT.repo}, https://doi.org/${BUZZDETECT.zenodoDoi}.`,
 			shortSha ? `model.onnx SHA-256 ${shortSha}.` : null
@@ -127,7 +124,6 @@ export function citeModel(
 
 	const key = `buzzdetect_${name}`.replace(/[^A-Za-z0-9_]/g, '_');
 	const note = [
-		internal ? `trained as ${internal}` : null,
 		version ? `run with buzzdetect ${version}` : null,
 		sha256 ? `model.onnx SHA-256 ${sha256}` : null,
 		own.spdx ? `license ${own.spdx}` : null
@@ -151,21 +147,6 @@ export function citeModel(
 			.join(',\n') +
 		'\n}';
 	return { text, bibtex };
-}
-
-/** Where a source's weights came into the model, in words. */
-export function describeVia(via: string[] | undefined): string | null {
-	if (!via?.length) return null;
-	const words = via.map((v) =>
-		v === 'embedder'
-			? 'its embedder runs these weights'
-			: v === 'init'
-				? 'initialised from these weights'
-				: v.startsWith('teacher ')
-					? `distilled from ${v.slice('teacher '.length)}, which runs these weights`
-					: v
-	);
-	return words.join('; ');
 }
 
 /** The terms a model inherits from its sources, as sentences; empty when none

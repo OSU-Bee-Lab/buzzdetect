@@ -323,10 +323,15 @@ fn read_config(dir: &std::path::Path) -> Option<serde_json::Value> {
     serde_json::from_str(&text).ok()
 }
 
-/// A blank or non-string description is no description.
 fn description_of(config: &serde_json::Value) -> Option<String> {
+    text_of(config, "description")
+}
+
+/// One of config_model.json's hand-written texts; a blank or non-string one is
+/// none.
+fn text_of(config: &serde_json::Value, key: &str) -> Option<String> {
     config
-        .get("description")
+        .get(key)
         .and_then(|d| d.as_str())
         .map(str::trim)
         .filter(|d| !d.is_empty())
@@ -548,14 +553,15 @@ fn import_model(app: AppHandle, src: String) -> Result<ModelInfo, String> {
 
 /// Everything the model info window shows: the description, the README, and
 /// what its Attribution view is built from -- config_model.json's `metadata`
-/// (provenance: internal name, training date, embedder, teacher) and
-/// `licenses` (who to cite, and the third-party models it owes weights to; see
-/// buzzdetect-training's embedders/licensing.py). Either is null for a model
-/// exported before it was written.
+/// (training date, internal name), `licenses` (who to cite, and the third-party
+/// models it owes weights to; see buzzdetect-training's embedders/licensing.py)
+/// and `sources_description` (what came from which of them, written by hand).
+/// Each is null for a model without it.
 #[derive(Serialize)]
 struct ModelDetails {
     name: String,
     description: Option<String>,
+    sources_description: Option<String>,
     readme: Option<String>,
     metadata: Option<serde_json::Value>,
     licenses: Option<serde_json::Value>,
@@ -571,6 +577,7 @@ impl ModelDetails {
         ModelDetails {
             name: name.to_string(),
             description: description_of(config),
+            sources_description: text_of(config, "sources_description"),
             readme,
             metadata: object("metadata"),
             licenses: object("licenses"),
@@ -2095,6 +2102,7 @@ mod tests {
         let config = good_config().replacen(
             '{',
             r#"{"metadata": {"modelname_internal": "v4"},
+                "sources_description": " Built on YAMNet. ",
                 "licenses": {"commercial_use": true, "components": [{"id": "yamnet"}]},"#,
             1,
         );
@@ -2107,6 +2115,7 @@ mod tests {
         let details = model_details_in(&dir, "lic");
         assert_eq!(details.metadata.unwrap()["modelname_internal"], "v4");
         assert_eq!(details.licenses.unwrap()["components"][0]["id"], "yamnet");
+        assert_eq!(details.sources_description.as_deref(), Some("Built on YAMNet."));
         assert_eq!(
             model_files(&dir),
             ["model.onnx", "config_model.json", "LICENSE-yamnet", "LICENSES.md"]
@@ -2117,6 +2126,7 @@ mod tests {
 
         let bare = model_details_in(&dir.join("nowhere"), "bare");
         assert!(bare.metadata.is_none() && bare.licenses.is_none());
+        assert!(bare.sources_description.is_none());
     }
 
     #[test]

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
 	citeModel,
 	classifyLink,
-	describeVia,
 	formatSize,
 	groupModels,
 	commercialFlag,
@@ -80,11 +79,11 @@ const licensed: ModelLicenses = {
 	},
 	commercial_use: true,
 	share_alike: [],
-	components: [{ id: 'yamnet', name: 'YAMNet', spdx: 'Apache-2.0', via: ['embedder'], commercial_use: true }]
+	components: [{ id: 'yamnet', name: 'YAMNet', spdx: 'Apache-2.0', commercial_use: true }]
 };
 
 describe('citeModel', () => {
-	it('names the model, the name it was trained under, its authors, app version and hash', () => {
+	it('names the model, its authors, app version and hash, but not its internal name', () => {
 		const c = citeModel(
 			'heavy_v1',
 			{
@@ -95,11 +94,12 @@ describe('citeModel', () => {
 			'abcdef0123456789'
 		);
 		expect(c.text).toBe(
-			'Hearon, Luke E. (2026). heavy_v1 (trained as v4-ft-ps-e60-moderate) ' +
+			'Hearon, Luke E. (2026). heavy_v1 ' +
 				'[buzzdetect model, trained 2026-09-28]. OSU Bee Lab. Run with buzzdetect v2.1.0, ' +
 				'https://github.com/OSU-Bee-Lab/buzzdetect, https://doi.org/10.5281/zenodo.15537954. ' +
 				'model.onnx SHA-256 abcdef012345.'
 		);
+		expect(c.text + c.bibtex).not.toContain('v4-ft');
 		expect(c.bibtex).toContain('@software{buzzdetect_heavy_v1,');
 		expect(c.bibtex).toContain('author = {Hearon, Luke E.}');
 		expect(c.bibtex).toContain('model.onnx SHA-256 abcdef0123456789');
@@ -160,12 +160,5 @@ describe('licence terms', () => {
 		);
 		expect(commercialFlag(licensed)).toBeNull();
 		expect(commercialFlag(null)).toBeNull();
-	});
-
-	it('explains how a source got into a student', () => {
-		expect(describeVia(['teacher heavy_v1', 'init'])).toBe(
-			'distilled from heavy_v1, which runs these weights; initialised from these weights'
-		);
-		expect(describeVia([])).toBeNull();
 	});
 });

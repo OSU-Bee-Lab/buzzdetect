@@ -17,7 +17,6 @@
 		BUZZDETECT,
 		citeModel,
 		classifyLink,
-		describeVia,
 		formatSize,
 		groupModels,
 		commercialFlag,
@@ -55,13 +54,7 @@
 		const own = details?.licenses?.model;
 		const rows: [string, string | null | undefined, boolean?][] = [
 			['Model', selected],
-			['Trained as', md.modelname_internal],
 			['Trained', md.trained_date],
-			['Training set', md.set],
-			['Embedder', md.embeddername],
-			['Distilled from', md.teacher],
-			['Ensemble of', md.ensemble_of?.join(', ')],
-			['Training branch', md.branch],
 			['Model license', own?.spdx],
 			['model.onnx SHA-256', sha?.name === selected ? (sha.value ?? 'unavailable') : 'computing…', true],
 			['buzzdetect version', appVersion]
@@ -130,6 +123,11 @@
 	);
 	const descriptionHtml = $derived.by(() => {
 		const d = details?.description ?? row?.description;
+		return d ? DOMPurify.sanitize(marked.parseInline(d, { async: false })) : '';
+	});
+
+	const sourcesHtml = $derived.by(() => {
+		const d = details?.sources_description;
 		return d ? DOMPurify.sanitize(marked.parseInline(d, { async: false })) : '';
 	});
 
@@ -420,15 +418,19 @@
 					<p class="terms">{t}</p>
 				{/each}
 
-				<h2>The sources for this model</h2>
+				<h2>Model sources</h2>
 				{#if components.length}
-					<p>
-						This model contains, or was derived from, the weights of the model{components.length > 1
-							? 's'
-							: ''} below. Each stays under its own license: credit {components.length > 1
-							? 'each'
-							: 'it'} when you cite or share this model.
-					</p>
+					{#if sourcesHtml}
+						<!-- eslint-disable-next-line svelte/no-at-html-tags -- sanitized above -->
+						<p>{@html sourcesHtml}</p>
+					{:else}
+						<p>
+							This model builds on the model{components.length > 1 ? 's' : ''} below. Please credit {components.length >
+							1
+								? 'them'
+								: 'it'} when you cite or share it.
+						</p>
+					{/if}
 					{#each components as c}
 						<section class="source">
 							<h3>{c.name}</h3>
@@ -447,7 +449,6 @@
 								{#if c.weights}<dt>Weights</dt><dd><a href={c.weights}>{c.weights}</a></dd>{/if}
 								{#if c.revision}<dt>Revision</dt><dd><code>{c.revision}</code></dd>{/if}
 								{#if c.paper}<dt>Paper</dt><dd><a href={c.paper}>{c.paper}</a></dd>{/if}
-								{#if describeVia(c.via)}<dt>In this model</dt><dd>{describeVia(c.via)}</dd>{/if}
 							</dl>
 							{#if c.note}<p class="note">{c.note}</p>{/if}
 							{#if (c.files?.length ?? 0) > 1}
