@@ -16,7 +16,8 @@
         "config_model.json": {
           "sha256": "e4e88f7c98465d85c6bb1c2e971e2b5fb0e9adfca9b5cf3b90e47d588d0b0b78",
           "size": 2551
-        }
+        },
+        "README.md": {}
       }
     },
     {
@@ -35,7 +36,8 @@
         "config_model.json": {
           "sha256": "2d99967ac5bd05e1896fc7d07f833b4b91cfcd017f5a2a1b979b853a0f3c3bf7",
           "size": 5718
-        }
+        },
+        "README.md": {}
       }
     },
     {
@@ -52,8 +54,17 @@
           "size": 1994949
         },
         "config_model.json": {
-          "sha256": "280fe6c1455c54d15b1d4498c08d9fcbc74f0e9494875f5da91473dbb207d94c",
-          "size": 2499
+          "sha256": "934a592b7a927204fe75068b01f765c65b08cc073cc372f3c773b1db8d584d84",
+          "size": 1645
+        },
+        "README.md": {},
+        "LICENSE-yamnet": {
+          "sha256": "5b17814bf0de8cf65069bc6d7cc38cff19fcaa864d243423ad3ef3db01b52385",
+          "size": 11512
+        },
+        "LICENSES.md": {
+          "sha256": "6c444f04481d6f8dd6a746f2affde7f93930bfef4ce2cc602d155ae8db4e8f65",
+          "size": 552
         }
       }
     },
