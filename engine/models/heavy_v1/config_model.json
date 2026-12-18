@@ -1,6 +1,6 @@
 {
   "description": "A slow but powerful model. Most resistant to false positives. Heavy offers more output classes than the other models, but only ambient_rain, human, and ins_buzz have been tested for performance.",
-  "sources_description": "heavy_v1 is built on YAMNet, Google's general-purpose sound classifier. YAMNet's lower layers are used unchanged; its top three layers were fine-tuned, and a new classifier trained on top of them, using field recordings annotated by the OSU Bee Lab. The model hears each moment of audio twice, as recorded and shifted up an octave, through the same YAMNet layers.",
+  "sources_description": "heavy_v1 is built on YAMNet, Google's general-purpose sound classifier. YAMNet's top three layers and a new classifier were fine-tuned on our pollinator-specific dataset using field recordings annotated by the OSU Bee Lab.",
   "classes": [
     "ambient_scraping",
     "ambient_background",
