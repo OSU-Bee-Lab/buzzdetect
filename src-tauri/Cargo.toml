@@ -26,7 +26,7 @@ tauri-plugin-dialog = "2.7.2"
 # In-place updates from the release's latest.json; see src/updater.rs.
 tauri-plugin-updater = "2"
 # Model bundles collaborators share are .zip files; import_model extracts them.
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # The model catalog (src/catalog.rs). The same reqwest/rustls the updater
 # already pulls in, configured the same way: ring as the crypto provider.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "system-proxy"] }
