@@ -6,4 +6,4 @@ Terms the model inherits: none beyond attribution and each licence's notice requ
 
 | id | model | licence | copyright | source | via |
 |---|---|---|---|---|---|
-| yamnet | YAMNet | Apache-2.0 | Copyright 2022 Google LLC | https://github.com/tensorflow/models/tree/master/research/audioset/yamnet | teacher v4-ft-ps-e60-moderate, init |
+| yamnet | YAMNet | Apache-2.0 | Copyright 2022 Google LLC | https://github.com/tensorflow/models/tree/master/research/audioset/yamnet | teacher, init |
